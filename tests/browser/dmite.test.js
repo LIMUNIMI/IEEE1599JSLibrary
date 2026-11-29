@@ -128,11 +128,13 @@ test('uses private folder files without fetching them and follows the selected p
     const pixel = await canvas.evaluate((el) => Array.from(el.getContext('2d').getImageData(20, 20, 1, 1).data));
     assert.ok(pixel[0] > pixel[1], 'score rectangle is visibly highlighted');
 
-    assert.equal(await left.getByLabel('Angle').locator('option').count(), 2);
-    await left.getByLabel('Angle').selectOption({ label: '90° (Right)' });
+    const angle = left.getByRole('slider', { name: 'Angle' });
+    assert.equal(await angle.getAttribute('max'), '1');
+    await angle.fill('1');
+    assert.equal(await angle.getAttribute('aria-valuetext'), '90° (Right)');
     assert.equal(await page.locator('#time').textContent(), '0.30 / 2.00 s');
     await left.getByRole('radio').check();
-    await page.waitForFunction(() => document.querySelector('#time').value === '0.90 / 2.00 s');
+    assert.equal(await page.locator('#time').textContent(), '0.30 / 2.00 s');
     await page.getByLabel('Slow down').click();
     assert.equal(await page.getByLabel('Reset playback speed').textContent(), '95%');
     await page.getByLabel('One Note').check();
@@ -165,13 +167,64 @@ test('served assets report a missing recording and allow another angle to recove
       return route.fulfill({ body, contentType });
     });
     await page.goto(new URL(`${example}index.html`, harness.base).href);
-    await page.getByRole('button', { name: 'Load served assets' }).click();
+    await page.getByRole('button', { name: 'Served assets' }).click();
     await page.waitForFunction(() => document.querySelector('#error').textContent.includes('HTTP 404'));
     assert.match(await page.locator('#error').textContent(), /sound_front\.wav/);
     assert.equal(await page.getByRole('button', { name: 'Play', exact: true }).isDisabled(), true);
-    await page.getByRole('group', { name: 'Center' }).getByLabel('Angle').selectOption('1');
+    const knob = page.getByRole('group', { name: 'Center' }).locator('.knob svg');
+    const box = await knob.boundingBox();
+    assert.ok(box);
+    await page.mouse.click(box.x + box.width * 0.95, box.y + box.height / 2);
     await page.waitForFunction(() => !document.querySelector('#play').disabled);
-    assert.equal(await page.locator('#error').textContent(), '');
+    assert.equal(await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' })
+      .getAttribute('aria-valuetext'), '90° (Right)');
+    assert.match(await page.locator('#error').textContent(), /1 angle recording\(s\) unavailable:.*HTTP 404/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('keeps three proportional angle knobs side by side as the window resizes', async () => {
+  const page = await harness.browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route(`**${prefix}**`, (route) => {
+      const name = new URL(route.request().url()).pathname.slice(prefix.length);
+      const body = assets.get(name);
+      if (body === undefined) return route.fulfill({ status: 404 });
+      const contentType = name.endsWith('.wav') ? 'audio/wav' : name.endsWith('.svg') ? 'image/svg+xml' : 'application/xml';
+      return route.fulfill({ body, contentType });
+    });
+    await page.goto(new URL(`${example}index.html`, harness.base).href);
+    await page.getByRole('button', { name: 'Served assets' }).click();
+    await page.waitForFunction(() => !document.querySelector('#play').disabled);
+    const measure = () => page.evaluate(() => {
+      const pictures = [...document.querySelectorAll('.picture')].map((element) => element.getBoundingClientRect());
+      const knob = document.querySelector('.picture .knob').getBoundingClientRect();
+      const fitted = Math.min(pictures[0].height - 2, (pictures[0].width - 2) * 0.75);
+      return {
+        tops: pictures.map(({ top }) => Math.round(top)),
+        widths: pictures.map(({ width }) => Math.round(width)),
+        scrolls: document.scrollingElement.scrollHeight > window.innerHeight,
+        ratio: knob.width / fitted
+      };
+    });
+    const wide = await measure();
+    assert.equal(new Set(wide.tops).size, 1, 'panels share one row');
+    assert.ok(Math.max(...wide.widths) - Math.min(...wide.widths) <= 1, 'panels share the width');
+    assert.ok(wide.widths.reduce((sum, width) => sum + width) >= 1270, 'panels fill the window');
+    assert.equal(wide.scrolls, false);
+    assert.ok(Math.abs(wide.ratio - 0.9313) < 0.02, `knob follows the original proportion: ${wide.ratio}`);
+    await page.setViewportSize({ width: 900, height: 1000 });
+    const tall = await measure();
+    assert.equal(new Set(tall.tops).size, 1);
+    assert.ok(tall.widths[0] < wide.widths[0]);
+    assert.ok(Math.abs(tall.ratio - 0.9313) < 0.02, `knob adapts after resizing: ${tall.ratio}`);
+
+    const angle = page.getByRole('group', { name: 'Left' }).getByRole('slider', { name: 'Angle' });
+    await angle.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await angle.getAttribute('aria-valuetext'), '90° (Right)');
   } finally {
     await page.close();
   }
@@ -249,12 +302,167 @@ test('reports an unsupported native video codec without interrupting audio playb
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.1);
     assert.equal(await page.locator('.video-feed:not([hidden])').count(), 0);
-    assert.equal(await page.locator('.compass').first().isVisible(), true);
+    assert.equal(await page.locator('.knob').first().isVisible(), true);
     assert.equal(await page.locator('audio, video').count(), 0);
     assert.equal(await page.locator('#error').textContent(), '');
   } finally {
     await page.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('preloaded angles switch by gain and slow videos never pause or continuously resync audio', async () => {
+  const alternateAudio = paths[0].replace('/Example/', '/Alternate/');
+  const alternateVideo = videoPath.replace('/Example/', '/Alternate/');
+  const videoAssets = new Map(assets);
+  videoAssets.set('params.xml', videoParams.replace('</instruments>', `<instrument name="Alternate"
+    track_prefix="sound" video_suffix=".mp4"><angle value="0" track_suffix="front"/></instrument></instruments>`));
+  videoAssets.set('variationsserieuses.xml', videoScore.replace(track(paths[1], 0.9, 1.35), track(paths[1], 0.3, 0.7)).replace('</audio>',
+    `${track(alternateAudio, 0.3, 0.7)}${track(alternateVideo, 0.6, 1.1).replace('audio_wav', 'video_quicktime')}</audio>`));
+  videoAssets.set(alternateAudio, assets.get(paths[0]));
+  const slowMediabunny = fakeMediabunny
+    .replace('  async getSample(position) {', `  async getSample(position) {
+    (window.videoSeeks ??= []).push(position);
+    await new Promise((resolve) => setTimeout(resolve, 650));`)
+    .replace('      yield sample(time);', `      await new Promise((resolve) => setTimeout(resolve, 120));
+      yield sample(time);`);
+  const page = await harness.browser.newPage();
+  page.setDefaultTimeout(10000);
+  const requestedAudio = [];
+  try {
+    await page.route(`**${prefix}**`, async (route) => {
+      const name = new URL(route.request().url()).pathname.slice(prefix.length);
+      if (name.endsWith('.wav')) requestedAudio.push(name);
+      if (name === paths[1]) await new Promise((resolve) => setTimeout(resolve, 200));
+      const body = videoAssets.get(name);
+      if (body === undefined) return route.fulfill({ status: 404 });
+      const contentType = name.endsWith('.wav') ? 'audio/wav' : name.endsWith('.svg') ? 'image/svg+xml' : 'application/xml';
+      return route.fulfill({ body, contentType });
+    });
+    await page.route('https://cdn.jsdelivr.net/npm/mediabunny@1.66.1/dist/bundles/mediabunny.mjs',
+      (route) => route.fulfill({ contentType: 'text/javascript', body: slowMediabunny }));
+    await page.addInitScript(() => {
+      if (!('VideoDecoder' in window)) Object.defineProperty(window, 'VideoDecoder', { value: function VideoDecoder() {} });
+      const start = window.AudioBufferSourceNode.prototype.start;
+      const stop = window.AudioBufferSourceNode.prototype.stop;
+      window.AudioBufferSourceNode.prototype.start = function (...args) {
+        window.audioStarts = (window.audioStarts ?? 0) + 1;
+        return start.apply(this, args);
+      };
+      window.AudioBufferSourceNode.prototype.stop = function (...args) {
+        window.audioStops = (window.audioStops ?? 0) + 1;
+        return stop.apply(this, args);
+      };
+      const gain = AudioContext.prototype.createGain;
+      window.angleGains = [];
+      AudioContext.prototype.createGain = function () {
+        const node = gain.call(this);
+        window.angleGains.push(node);
+        return node;
+      };
+    });
+    await page.goto(new URL(`${example}index.html`, harness.base).href);
+    await page.locator('#served').click();
+    await page.waitForFunction(() => !document.querySelector('#play').disabled
+      && [...document.querySelectorAll('.video-feed')].every((canvas) => !canvas.hidden));
+    assert.deepEqual([...requestedAudio].sort(), [...paths].sort(), 'every angle is preloaded before playback');
+    await page.locator('#position').fill('0.5');
+    await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
+      .every((canvas) => Math.abs(Number(canvas.dataset.timestamp) - 0.6) < 0.01));
+
+    const left = page.getByRole('group', { name: 'Left' });
+    await left.locator('.instrument-select').selectOption({ label: 'Alternate' });
+    await page.waitForFunction(() => !document.querySelector('.video-feed').hidden
+      && Math.abs(Number(document.querySelector('.video-feed').dataset.timestamp) - 0.8) < 0.01);
+    await page.evaluate(() => { window.videoSeeks = []; });
+    await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' }).fill('1');
+    await page.waitForFunction(() => !document.querySelector('#play').disabled);
+    assert.equal(await page.locator('#time').textContent(), '0.50 / 2.00 s');
+    assert.equal(await page.locator('#play').textContent(), 'Play');
+    assert.deepEqual(await page.evaluate(() => window.videoSeeks), [], 'an angle change must not seek videos');
+
+    await page.locator('#play').click();
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator('#time').textContent(), '0.50 / 2.00 s',
+      'audio waits for slow video seeks before starting');
+    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.6);
+    const before = await page.evaluate(() => ({
+      starts: window.audioStarts, stops: window.audioStops ?? 0, seeks: window.videoSeeks.length,
+      gains: window.angleGains.map((node) => node.gain.value)
+    }));
+    await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' }).fill('0');
+    const after = await page.evaluate(() => ({
+      starts: window.audioStarts, stops: window.audioStops ?? 0, seeks: window.videoSeeks.length,
+      gains: window.angleGains.map((node) => node.gain.value)
+    }));
+    assert.equal(after.starts, before.starts, 'angle switching must not schedule replacement audio');
+    assert.equal(after.stops, before.stops, 'angle switching must not stop any playing source');
+    assert.equal(after.seeks, before.seeks);
+    assert.deepEqual(after.gains, before.gains.map((value) => 1 - value));
+    assert.deepEqual([...requestedAudio].sort(), [...paths].sort(), 'angle switching must not fetch audio');
+    await page.waitForFunction(() => document.querySelector('#time').value === '2.00 / 2.00 s'
+      && document.querySelector('#play').textContent === 'Play');
+    assert.equal(await page.evaluate(() => window.audioStops ?? 0), before.stops + 2,
+      'only the normal group end stops the two sources; video starvation must not restart them');
+    assert.equal(await page.evaluate(() => window.audioStarts), before.starts);
+    assert.equal(await page.evaluate(() => window.videoSeeks.length), before.seeks,
+      'crossing a differently timed score event must not trigger video correction');
+    await page.locator('#event').selectOption('b');
+    await page.locator('#jump').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
+      .every((canvas, index) => Math.abs(Number(canvas.dataset.timestamp) - (index === 0 ? 1.1 : 0.9)) < 0.01));
+    assert.equal(await page.evaluate(() => window.videoSeeks.length), before.seeks + 3,
+      'explicit score navigation resynchronizes every video');
+    assert.equal(await page.locator('#error').textContent(), '');
+  } finally {
+    await page.close();
+  }
+});
+
+test('a new instrument preloads without stopping the current one and canceled loads cannot replace it', async () => {
+  const alternateAudio = paths[0].replace('/Example/', '/Alternate/');
+  const audioAssets = new Map(assets);
+  audioAssets.set('params.xml', params.replace('</instruments>', `<instrument name="Alternate"
+    track_prefix="sound"><angle value="0" track_suffix="front"/></instrument></instruments>`));
+  audioAssets.set('variationsserieuses.xml', score.replace('</audio>', `${track(alternateAudio, 0.3, 0.7)}</audio>`));
+  audioAssets.set(alternateAudio, assets.get(paths[0]));
+  const page = await harness.browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route(`**${prefix}**`, async (route) => {
+      const name = new URL(route.request().url()).pathname.slice(prefix.length);
+      if (name === alternateAudio) await new Promise((resolve) => setTimeout(resolve, 700));
+      const body = audioAssets.get(name);
+      if (body === undefined) return route.fulfill({ status: 404 });
+      return route.fulfill({ body, contentType: name.endsWith('.wav') ? 'audio/wav'
+        : name.endsWith('.svg') ? 'image/svg+xml' : 'application/xml' });
+    });
+    await page.goto(new URL(`${example}index.html`, harness.base).href);
+    await page.locator('#served').click();
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Recording ready');
+    await page.locator('#play').click();
+    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.1);
+    const center = page.getByRole('group', { name: 'Center' });
+    const select = center.locator('.instrument-select');
+    await select.selectOption({ label: 'Alternate' });
+    const timeBefore = Number((await page.locator('#time').textContent()).split(' / ')[0]);
+    await page.waitForTimeout(250);
+    const timeAfter = Number((await page.locator('#time').textContent()).split(' / ')[0]);
+    assert.ok(timeAfter - timeBefore >= 0.2, 'old audio must keep advancing while the new bank loads');
+    assert.equal(await page.locator('#play').textContent(), 'Pause');
+    await select.selectOption({ label: 'Example' });
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#status').textContent(), 'Recording ready');
+    assert.equal(await page.locator('#error').textContent(), '');
+    assert.equal(await select.inputValue(), '0');
+
+    await page.locator('#play').click();
+    await select.selectOption({ label: 'Alternate' });
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Recording ready');
+    assert.equal(await page.locator('#play').textContent(), 'Play', 'a paused replacement must remain paused');
+    assert.equal(await page.locator('#error').textContent(), '');
+  } finally {
+    await page.close();
   }
 });
 
@@ -299,7 +507,7 @@ test('superseded video primes cannot dispose or draw over a newer instrument fee
       if (!('VideoDecoder' in window)) Object.defineProperty(window, 'VideoDecoder', { value: function VideoDecoder() {} });
     });
     await page.goto(new URL(`${example}index.html`, harness.base).href);
-    await page.getByRole('button', { name: 'Load served assets' }).click();
+    await page.getByRole('button', { name: 'Served assets' }).click();
     await page.waitForFunction(() => window.oldVideoPrimes?.length === 3);
     const center = page.getByRole('group', { name: 'Center' });
     const instrument = center.locator('.instrument-select');

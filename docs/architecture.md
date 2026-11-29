@@ -35,6 +35,7 @@ Group pause must not suspend an AudioContext shared by unrelated players.
 
 | Status | Decision |
 | --- | --- |
+| Confirmed (DmITE only, 2026-11-29) | Predecode every angle of the audible instrument and switch angles by gain within a running Web Audio group. Anchor videos when playback starts and on explicit note/seek navigation; permit drift between performances instead of continuous score-event correction or pausing audio for video starvation. Other applications retain their synchronized-group rebuffering policy. |
 | Confirmed | D01-D14 in the [brief](modernization.md). |
 | Proposed | One synchronized group per player; readiness barrier and common scheduled start; decoded-video queues bounded; streaming audio via AudioDecoder and AudioWorklet. |
 | Confirmed | Buffered-audio players create an AudioContext by default; hosts may inject one to share. Pausing one group must not suspend a shared context. |

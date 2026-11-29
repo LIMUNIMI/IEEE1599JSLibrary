@@ -78,6 +78,7 @@ export async function openVideo(source, canvas, signal) {
 /**
  * Present frames sequentially with one decoded sample queued at most.
  * @param {Awaited<ReturnType<typeof openVideo>>} picture
+ * @param {{seekOnGap?: boolean}} [options] Seek after large clock gaps (default true).
  * @returns {{
  *   seek: (position: number) => Promise<void>,
  *   present: (position: number) => Promise<void>,
@@ -86,7 +87,7 @@ export async function openVideo(source, canvas, signal) {
  *   dispose: () => void
  * }}
  */
-export function createVideoPresenter(picture) {
+export function createVideoPresenter(picture, { seekOnGap = true } = {}) {
   /** @typedef {import('mediabunny').VideoSample} Sample */
   /** @typedef {{iterator: AsyncGenerator<Sample, void, unknown>, next?: Sample,
    *   pending?: Promise<void>, eof: boolean, until: number, position: number,
@@ -97,6 +98,7 @@ export function createVideoPresenter(picture) {
   let seeking;
   let generation = 0;
   let disposed = false;
+  let readyPosition = 0;
 
   function clearRun() {
     const old = run;
@@ -116,14 +118,40 @@ export function createVideoPresenter(picture) {
       .finally(() => { active.pending = undefined; });
   }
 
+  /** @param {FrameRun} active @param {number} position */
+  function consume(active, position) {
+    while (run === active && active.next && active.next.timestamp <= position + 0.00001) {
+      const sample = active.next;
+      active.next = undefined;
+      try {
+        if (seekOnGap || sample.timestamp + sample.duration >= position - 0.00001) picture.draw(sample);
+        active.until = sample.timestamp + sample.duration;
+      } finally {
+        sample.close();
+      }
+      prefetch(active);
+      if (active.pending) break;
+    }
+    prefetch(active);
+  }
+
+  /** @param {FrameRun} active @param {number} position */
+  function needsData(active, position) {
+    return !active.eof && position >= active.until - 0.00001
+      && (!active.next || active.next.timestamp <= position + 0.00001);
+  }
+
   /** @param {number} position */
   function seek(position) {
     if (disposed) return Promise.reject(new Error('Video presenter is disposed'));
     if (!Number.isFinite(position) || position < 0) return Promise.reject(new Error('Invalid video position'));
+    readyPosition = position;
     const id = ++generation;
     clearRun();
     const operation = (async () => {
-      const first = await picture.frameAt(position);
+      const samplePosition = picture.duration === null ? position
+        : Math.min(position, Math.max(0, picture.duration - 0.00001));
+      const first = await picture.frameAt(samplePosition);
       if (!first) throw new Error('Video has no frame at the requested time');
       try {
         if (id !== generation || disposed) return;
@@ -160,13 +188,23 @@ export function createVideoPresenter(picture) {
     seek,
     /** @param {number} position */
     isBuffering(position) {
-      return Boolean(run && !run.eof && !run.next && run.pending && position >= run.until - 0.00001);
+      readyPosition = position;
+      return Boolean(seeking || (run && needsData(run, position)));
     },
     async whenReady() {
+      await seeking;
       const active = run;
       if (!active) return;
       await active.pending;
       if (active.error !== undefined) throw active.error;
+      // A queued frame can still be behind the frozen audio clock. Drain to
+      // that position before signaling readiness, rather than restarting a seek.
+      while (run === active && needsData(active, readyPosition)) {
+        consume(active, readyPosition);
+        await active.pending;
+        if (active.error !== undefined) throw active.error;
+      }
+      if (run === active) active.position = readyPosition;
     },
     /** @param {number} position */
     async present(position) {
@@ -174,23 +212,19 @@ export function createVideoPresenter(picture) {
       if (!Number.isFinite(position) || position < 0) throw new Error('Invalid video position');
       if (seeking) return;
       if (!run) return seek(position);
-      if (position < run.position - 0.05 || position - run.position > 0.5) return seek(position);
+      if (position < run.position - 0.05 || (seekOnGap && position - run.position > 0.5)) return seek(position);
       run.position = position;
       if (run.error !== undefined) throw run.error;
-      while (run.next && run.next.timestamp <= position + 0.00001) {
-        const sample = run.next;
-        run.next = undefined;
-        try {
-          picture.draw(sample);
-          run.until = sample.timestamp + sample.duration;
-        } finally {
-          sample.close();
-        }
-        prefetch(run);
-        if (run.pending) break;
-      }
-      prefetch(run);
+      consume(run, position);
       if (run.error !== undefined) throw run.error;
+      if (!seekOnGap) {
+        const active = run;
+        while (run === active && needsData(active, position)) {
+          await active.pending;
+          if (active.error !== undefined) throw active.error;
+          consume(active, position);
+        }
+      }
     },
     dispose() {
       if (disposed) return;
