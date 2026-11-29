@@ -50,11 +50,13 @@ keeps such undeclared attributes in `rawAttributes` and reports them as
 | Console `debugLog` | Per-player structured diagnostics with bounded retention. |
 
 The example uses native instrument selects, speaker radios, rotary angle
-knobs, a mode switch and buttons across three listening panels. The selected
-WAV is fully decoded before playback; angle or instrument changes switch by
-score event. Its MP4 panels use `createSynchronizedMediaPlayer()` with
-application-specific Spine-to-video timeline mappings: video readiness gates
-audio start, seeks and recovery from decoder starvation. The package does not
+knobs, a mode switch and buttons across three listening panels. Every angle of
+the audible instrument is predecoded and scheduled in one buffered group;
+angle selection switches gain without restarting playback. Different
+instruments switch by score event. Its MP4 panels use
+`createSynchronizedMediaPlayer()` with application-specific timeline anchors:
+video readiness gates audio start and explicit seeks, but videos do not
+rebuffer audio or continuously correct score-event drift. The package does not
 provide voice filtering or a general mixed-media backend. See the
 [roadmap](roadmap.md).
 

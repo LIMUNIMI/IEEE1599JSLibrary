@@ -27,18 +27,31 @@ assets/
 ```
 
 Keep case and paths exactly as in both XML files. The example offers the
-instrument/angle pairs that match an indexed WAV in the IEEE 1599 document
-and fully decodes the selected recording before playing. An instrument's
+instrument/angle pairs that match an indexed WAV in the IEEE 1599 document.
+All angles for the audible instrument are fully decoded before its playback
+starts. They run together on one Web Audio clock, with gain zero for every
+angle except the selected one. Angle changes only switch gain: no fetch,
+decode, source restart or video seek is needed. This assumes the instrument's
+angle recordings share a time origin, as in the original DmITE assets.
+The audio group lasts until its longest angle recording ends.
+An instrument's
 `video_suffix` in `params.xml` is matched to its indexed video track in the
 IEEE 1599 XML; each listening panel displays that instrument's video when
-available. Video follows the selected recording by anchoring to the latest
-shared Spine event and advancing on the same transport clock. It does not
-preload the entire collection. The synchronized transport primes all available
-video panels before starting or resuming audio after a seek or recording
-change. If video decoding falls behind, audio pauses while the panels catch
-up, then resumes automatically; **Buffering video** indicates this wait.
-Instrument and angle changes keep the current score event instead of briefly
-rewinding other panels. Pausing during buffering cancels automatic resume.
+available. Videos are anchored to a shared Spine event when playback starts,
+when a different audible instrument is activated, and on explicit score or
+seek-bar navigation. Between these operations each panel advances from that
+fixed anchor: different performance lengths may drift without repeated
+score-event corrections. A slow video decoder never pauses audio; overdue
+frames are skipped during catch-up rather than repeatedly seeking.
+Changing a non-audible panel initializes only that panel's video.
+
+Only the audible instrument's angles are preloaded, not the entire collection.
+Switching to a different instrument requires preloading its angles; the previous
+instrument continues playing during decoding, then the new group is aligned
+by score event. The previous buffers are released on replacement or navigation.
+Initial playback and explicit resynchronization wait for available video
+panels to be primed. Missing angle files are reported explicitly; available
+angles can still play.
 The reference score XML is read in lenient mode
 because of known DTD findings; malformed XML and invalid projection data
 still fail. Use the [document inspector](../inspector/index.html) for details.
@@ -61,8 +74,9 @@ button shows help.
 ## Listen
 
 Choose instruments and angles independently on the three panels. The speaker
-radio button selects which panel is audible; switching preserves the current
-score event using the target recording's timeline. The score follows playback
+radio button selects which panel is audible. Switching between angles of the
+same instrument keeps its running clock; switching instruments preserves the
+current score event using the target recording's timeline. The score follows playback
 across pages. Click a mapped rectangle or use **Event → Go to event** with a
 keyboard. **Rewind** pauses and returns to the start. The ‹ and › buttons
 change speed in five percent steps between 50% and 100%, which also changes

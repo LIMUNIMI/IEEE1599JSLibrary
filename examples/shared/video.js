@@ -78,6 +78,7 @@ export async function openVideo(source, canvas, signal) {
 /**
  * Present frames sequentially with one decoded sample queued at most.
  * @param {Awaited<ReturnType<typeof openVideo>>} picture
+ * @param {{seekOnGap?: boolean}} [options] Seek after large clock gaps (default true).
  * @returns {{
  *   seek: (position: number) => Promise<void>,
  *   present: (position: number) => Promise<void>,
@@ -86,7 +87,7 @@ export async function openVideo(source, canvas, signal) {
  *   dispose: () => void
  * }}
  */
-export function createVideoPresenter(picture) {
+export function createVideoPresenter(picture, { seekOnGap = true } = {}) {
   /** @typedef {import('mediabunny').VideoSample} Sample */
   /** @typedef {{iterator: AsyncGenerator<Sample, void, unknown>, next?: Sample,
    *   pending?: Promise<void>, eof: boolean, until: number, position: number,
@@ -123,7 +124,7 @@ export function createVideoPresenter(picture) {
       const sample = active.next;
       active.next = undefined;
       try {
-        picture.draw(sample);
+        if (seekOnGap || sample.timestamp + sample.duration >= position - 0.00001) picture.draw(sample);
         active.until = sample.timestamp + sample.duration;
       } finally {
         sample.close();
@@ -211,11 +212,19 @@ export function createVideoPresenter(picture) {
       if (!Number.isFinite(position) || position < 0) throw new Error('Invalid video position');
       if (seeking) return;
       if (!run) return seek(position);
-      if (position < run.position - 0.05 || position - run.position > 0.5) return seek(position);
+      if (position < run.position - 0.05 || (seekOnGap && position - run.position > 0.5)) return seek(position);
       run.position = position;
       if (run.error !== undefined) throw run.error;
       consume(run, position);
       if (run.error !== undefined) throw run.error;
+      if (!seekOnGap) {
+        const active = run;
+        while (run === active && needsData(active, position)) {
+          await active.pending;
+          if (active.error !== undefined) throw active.error;
+          consume(active, position);
+        }
+      }
     },
     dispose() {
       if (disposed) return;

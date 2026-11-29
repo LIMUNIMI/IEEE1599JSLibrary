@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Preload every angle of the audible DmITE instrument and switch its running
+  audio sources by gain for immediate angle changes. Keep the old instrument
+  playing while a replacement preloads. Anchor video synchronization at start
+  and explicit seeks, allowing performance drift without video-driven audio
+  pauses or repeated catch-up seeks.
+
 - Fix DmITE videos falling behind or appearing stuck after angle, instrument
   and seek changes. Coordinate the panels with the synchronized audio
   transport, wait for decoder readiness before resuming, and keep existing

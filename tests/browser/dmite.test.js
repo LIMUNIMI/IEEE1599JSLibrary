@@ -134,7 +134,7 @@ test('uses private folder files without fetching them and follows the selected p
     assert.equal(await angle.getAttribute('aria-valuetext'), '90° (Right)');
     assert.equal(await page.locator('#time').textContent(), '0.30 / 2.00 s');
     await left.getByRole('radio').check();
-    await page.waitForFunction(() => document.querySelector('#time').value === '0.90 / 2.00 s');
+    assert.equal(await page.locator('#time').textContent(), '0.30 / 2.00 s');
     await page.getByLabel('Slow down').click();
     assert.equal(await page.getByLabel('Reset playback speed').textContent(), '95%');
     await page.getByLabel('One Note').check();
@@ -178,7 +178,7 @@ test('served assets report a missing recording and allow another angle to recove
     await page.waitForFunction(() => !document.querySelector('#play').disabled);
     assert.equal(await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' })
       .getAttribute('aria-valuetext'), '90° (Right)');
-    assert.equal(await page.locator('#error').textContent(), '');
+    assert.match(await page.locator('#error').textContent(), /1 angle recording\(s\) unavailable:.*HTTP 404/);
   } finally {
     await page.close();
   }
@@ -311,13 +311,13 @@ test('reports an unsupported native video codec without interrupting audio playb
   }
 });
 
-test('slow videos stay synchronized across paused, playing and rapid recording changes', async () => {
+test('preloaded angles switch by gain and slow videos never pause or continuously resync audio', async () => {
   const alternateAudio = paths[0].replace('/Example/', '/Alternate/');
   const alternateVideo = videoPath.replace('/Example/', '/Alternate/');
   const videoAssets = new Map(assets);
   videoAssets.set('params.xml', videoParams.replace('</instruments>', `<instrument name="Alternate"
     track_prefix="sound" video_suffix=".mp4"><angle value="0" track_suffix="front"/></instrument></instruments>`));
-  videoAssets.set('variationsserieuses.xml', videoScore.replace('</audio>',
+  videoAssets.set('variationsserieuses.xml', videoScore.replace(track(paths[1], 0.9, 1.35), track(paths[1], 0.3, 0.7)).replace('</audio>',
     `${track(alternateAudio, 0.3, 0.7)}${track(alternateVideo, 0.6, 1.1).replace('audio_wav', 'video_quicktime')}</audio>`));
   videoAssets.set(alternateAudio, assets.get(paths[0]));
   const slowMediabunny = fakeMediabunny
@@ -328,9 +328,11 @@ test('slow videos stay synchronized across paused, playing and rapid recording c
       yield sample(time);`);
   const page = await harness.browser.newPage();
   page.setDefaultTimeout(10000);
+  const requestedAudio = [];
   try {
     await page.route(`**${prefix}**`, async (route) => {
       const name = new URL(route.request().url()).pathname.slice(prefix.length);
+      if (name.endsWith('.wav')) requestedAudio.push(name);
       if (name === paths[1]) await new Promise((resolve) => setTimeout(resolve, 200));
       const body = videoAssets.get(name);
       if (body === undefined) return route.fulfill({ status: 404 });
@@ -341,11 +343,29 @@ test('slow videos stay synchronized across paused, playing and rapid recording c
       (route) => route.fulfill({ contentType: 'text/javascript', body: slowMediabunny }));
     await page.addInitScript(() => {
       if (!('VideoDecoder' in window)) Object.defineProperty(window, 'VideoDecoder', { value: function VideoDecoder() {} });
+      const start = window.AudioBufferSourceNode.prototype.start;
+      const stop = window.AudioBufferSourceNode.prototype.stop;
+      window.AudioBufferSourceNode.prototype.start = function (...args) {
+        window.audioStarts = (window.audioStarts ?? 0) + 1;
+        return start.apply(this, args);
+      };
+      window.AudioBufferSourceNode.prototype.stop = function (...args) {
+        window.audioStops = (window.audioStops ?? 0) + 1;
+        return stop.apply(this, args);
+      };
+      const gain = AudioContext.prototype.createGain;
+      window.angleGains = [];
+      AudioContext.prototype.createGain = function () {
+        const node = gain.call(this);
+        window.angleGains.push(node);
+        return node;
+      };
     });
     await page.goto(new URL(`${example}index.html`, harness.base).href);
     await page.locator('#served').click();
     await page.waitForFunction(() => !document.querySelector('#play').disabled
       && [...document.querySelectorAll('.video-feed')].every((canvas) => !canvas.hidden));
+    assert.deepEqual([...requestedAudio].sort(), [...paths].sort(), 'every angle is preloaded before playback');
     await page.locator('#position').fill('0.5');
     await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
       .every((canvas) => Math.abs(Number(canvas.dataset.timestamp) - 0.6) < 0.01));
@@ -357,71 +377,89 @@ test('slow videos stay synchronized across paused, playing and rapid recording c
     await page.evaluate(() => { window.videoSeeks = []; });
     await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' }).fill('1');
     await page.waitForFunction(() => !document.querySelector('#play').disabled);
-    assert.equal(await page.locator('#time').textContent(), '0.90 / 2.00 s');
+    assert.equal(await page.locator('#time').textContent(), '0.50 / 2.00 s');
     assert.equal(await page.locator('#play').textContent(), 'Play');
-    assert.ok((await page.evaluate(() => window.videoSeeks)).every((position) => position > 0),
-      'loading a replacement recording must not rewind existing videos to zero');
+    assert.deepEqual(await page.evaluate(() => window.videoSeeks), [], 'an angle change must not seek videos');
 
     await page.locator('#play').click();
     await page.waitForTimeout(150);
-    assert.equal(await page.locator('#time').textContent(), '0.90 / 2.00 s',
+    assert.equal(await page.locator('#time').textContent(), '0.50 / 2.00 s',
       'audio waits for slow video seeks before starting');
-    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 1);
-    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Buffering video…');
-    await page.locator('#play').click();
-    const pausedTime = await page.locator('#time').textContent();
-    await page.waitForTimeout(400);
-    assert.equal(await page.locator('#time').textContent(), pausedTime);
-    assert.equal(await page.locator('#play').textContent(), 'Play',
-      'pausing during rebuffering must cancel automatic resume');
-    await page.locator('#play').click();
-    await page.waitForFunction(() => document.querySelector('#play').textContent === 'Pause');
-    const lead = await page.evaluate(async () => {
-      let maximum = 0;
-      for (let i = 0; i < 50; i++) {
-        const seconds = Number(document.querySelector('#time').value.split(' / ')[0]);
-        const anchor = seconds >= 1.35 ? 1.35 : 0.9;
-        const videoAnchor = seconds >= 1.35 ? 0.9 : 0.4;
-        const feeds = [...document.querySelectorAll('.video-feed')];
-        feeds.forEach((canvas, index) => {
-          const expected = videoAnchor + (index === 0 ? 0.2 : 0) + seconds - anchor;
-          maximum = Math.max(maximum, expected - Number(canvas.dataset.timestamp));
-        });
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-      return maximum;
-    });
-    assert.ok(lead < 0.25, `audio must not outrun the three video decoders: ${lead.toFixed(3)} s`);
+    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.6);
+    const before = await page.evaluate(() => ({
+      starts: window.audioStarts, stops: window.audioStops ?? 0, seeks: window.videoSeeks.length,
+      gains: window.angleGains.map((node) => node.gain.value)
+    }));
+    await page.getByRole('group', { name: 'Center' }).getByRole('slider', { name: 'Angle' }).fill('0');
+    const after = await page.evaluate(() => ({
+      starts: window.audioStarts, stops: window.audioStops ?? 0, seeks: window.videoSeeks.length,
+      gains: window.angleGains.map((node) => node.gain.value)
+    }));
+    assert.equal(after.starts, before.starts, 'angle switching must not schedule replacement audio');
+    assert.equal(after.stops, before.stops, 'angle switching must not stop any playing source');
+    assert.equal(after.seeks, before.seeks);
+    assert.deepEqual(after.gains, before.gains.map((value) => 1 - value));
+    assert.deepEqual([...requestedAudio].sort(), [...paths].sort(), 'angle switching must not fetch audio');
     await page.waitForFunction(() => document.querySelector('#time').value === '2.00 / 2.00 s'
       && document.querySelector('#play').textContent === 'Play');
+    assert.equal(await page.evaluate(() => window.audioStops ?? 0), before.stops + 2,
+      'only the normal group end stops the two sources; video starvation must not restart them');
+    assert.equal(await page.evaluate(() => window.audioStarts), before.starts);
+    assert.equal(await page.evaluate(() => window.videoSeeks.length), before.seeks,
+      'crossing a differently timed score event must not trigger video correction');
+    await page.locator('#event').selectOption('b');
+    await page.locator('#jump').click();
     await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
-      .every((canvas, index) => Math.abs(Number(canvas.dataset.timestamp) - (index === 0 ? 1.7 : 1.5)) < 0.01));
+      .every((canvas, index) => Math.abs(Number(canvas.dataset.timestamp) - (index === 0 ? 1.1 : 0.9)) < 0.01));
+    assert.equal(await page.evaluate(() => window.videoSeeks.length), before.seeks + 3,
+      'explicit score navigation resynchronizes every video');
+    assert.equal(await page.locator('#error').textContent(), '');
+  } finally {
+    await page.close();
+  }
+});
 
-    await page.locator('#rewind').click();
-    await page.waitForFunction(() => document.querySelector('#time').value === '0.00 / 2.00 s');
+test('a new instrument preloads without stopping the current one and canceled loads cannot replace it', async () => {
+  const alternateAudio = paths[0].replace('/Example/', '/Alternate/');
+  const audioAssets = new Map(assets);
+  audioAssets.set('params.xml', params.replace('</instruments>', `<instrument name="Alternate"
+    track_prefix="sound"><angle value="0" track_suffix="front"/></instrument></instruments>`));
+  audioAssets.set('variationsserieuses.xml', score.replace('</audio>', `${track(alternateAudio, 0.3, 0.7)}</audio>`));
+  audioAssets.set(alternateAudio, assets.get(paths[0]));
+  const page = await harness.browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route(`**${prefix}**`, async (route) => {
+      const name = new URL(route.request().url()).pathname.slice(prefix.length);
+      if (name === alternateAudio) await new Promise((resolve) => setTimeout(resolve, 700));
+      const body = audioAssets.get(name);
+      if (body === undefined) return route.fulfill({ status: 404 });
+      return route.fulfill({ body, contentType: name.endsWith('.wav') ? 'audio/wav'
+        : name.endsWith('.svg') ? 'image/svg+xml' : 'application/xml' });
+    });
+    await page.goto(new URL(`${example}index.html`, harness.base).href);
+    await page.locator('#served').click();
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Recording ready');
     await page.locator('#play').click();
-    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.35);
+    await page.waitForFunction(() => Number(document.querySelector('#time').value.split(' / ')[0]) >= 0.1);
     const center = page.getByRole('group', { name: 'Center' });
-    await center.locator('.instrument-select').selectOption({ label: 'Alternate' });
-    await page.waitForFunction(() => !document.querySelector('#play').disabled
-      && !document.querySelectorAll('.video-feed')[1].hidden);
-    const switchedTime = Number((await page.locator('#time').textContent()).split(' / ')[0]);
-    const switchedFrame = Number(await center.locator('.video-feed').getAttribute('data-timestamp'));
-    await page.waitForFunction((previous) => Number(document.querySelector('#time').value.split(' / ')[0]) > previous + 0.2,
-      switchedTime);
-    await page.waitForFunction((previous) => Number(document.querySelectorAll('.video-feed')[1].dataset.timestamp) > previous + 0.1,
-      switchedFrame);
+    const select = center.locator('.instrument-select');
+    await select.selectOption({ label: 'Alternate' });
+    const timeBefore = Number((await page.locator('#time').textContent()).split(' / ')[0]);
+    await page.waitForTimeout(250);
+    const timeAfter = Number((await page.locator('#time').textContent()).split(' / ')[0]);
+    assert.ok(timeAfter - timeBefore >= 0.2, 'old audio must keep advancing while the new bank loads');
+    assert.equal(await page.locator('#play').textContent(), 'Pause');
+    await select.selectOption({ label: 'Example' });
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#status').textContent(), 'Recording ready');
+    assert.equal(await page.locator('#error').textContent(), '');
+    assert.equal(await select.inputValue(), '0');
 
-    await center.locator('.instrument-select').selectOption({ label: 'Example' });
-    await center.getByRole('slider', { name: 'Angle' }).fill('1');
-    await page.waitForFunction(() => !document.querySelector('#play').disabled
-      && !document.querySelectorAll('.video-feed')[1].hidden);
-    assert.equal(await center.getByRole('slider', { name: 'Angle' }).inputValue(), '1');
-    const resumedTime = Number((await page.locator('#time').textContent()).split(' / ')[0]);
-    await page.waitForFunction((previous) => {
-      const seconds = Number(document.querySelector('#time').value.split(' / ')[0]);
-      return seconds > previous || (seconds === 2 && document.querySelector('#play').textContent === 'Play');
-    }, resumedTime);
+    await page.locator('#play').click();
+    await select.selectOption({ label: 'Alternate' });
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Recording ready');
+    assert.equal(await page.locator('#play').textContent(), 'Play', 'a paused replacement must remain paused');
     assert.equal(await page.locator('#error').textContent(), '');
   } finally {
     await page.close();

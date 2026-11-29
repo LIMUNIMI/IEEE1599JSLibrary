@@ -65,3 +65,15 @@ test('video seeks at or beyond its end hold the final frame', async () => {
   assert.equal(presenter.isBuffering(2), false);
   presenter.dispose();
 });
+
+test('relaxed video presentation skips overdue frames without a catch-up seek', async () => {
+  const video = picture();
+  const presenter = createVideoPresenter(video, { seekOnGap: false });
+  await presenter.seek(0);
+  await presenter.present(0.85);
+  assert.deepEqual(video.requested, [0]);
+  assert.deepEqual(video.drawn, [0, 0.8]);
+  await presenter.seek(0.2);
+  assert.equal(video.drawn.at(-1), 0.2);
+  presenter.dispose();
+});

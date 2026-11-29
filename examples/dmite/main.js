@@ -100,6 +100,7 @@ function mount(source, doc, params, signal) {
 
   /** @type {{url: string, player: ReturnType<typeof createBufferedAudioPlayer>,
    *   transport: ReturnType<typeof createSynchronizedMediaPlayer>,
+   *   tracks: Set<string>,
    *   timeline: ReturnType<typeof recordingTimeline>} | undefined} */
   let active;
   /** @type {AbortController | undefined} */
@@ -120,6 +121,7 @@ function mount(source, doc, params, signal) {
   /** @typedef {{canvas: HTMLCanvasElement, status: HTMLElement,
    *   controller?: AbortController, presenter?: ReturnType<typeof createVideoPresenter>,
    *   ready?: Promise<void>,
+   *   offset?: number,
    *   timeline?: ReturnType<typeof recordingTimeline>}} VideoFeed */
   /** @type {VideoFeed[]} */
   const videoFeeds = [];
@@ -203,7 +205,24 @@ function mount(source, doc, params, signal) {
 
   /** @param {import('./model.js').Angle} angle */
   async function selectRecording({ track }) {
-    if (active?.url === track.url) return;
+    if (active?.url === track.url) {
+      pending?.abort();
+      enableTransport(true);
+      status.textContent = 'Recording ready';
+      return;
+    }
+    if (active?.tracks.has(track.url)) {
+      pending?.abort();
+      active.player.setGain(active.url, 0);
+      active.player.setGain(track.url, 1);
+      active.url = track.url;
+      active.timeline = recordingTimeline(spineIds, track);
+      noteEnd = oneNote.checked && active.player.state === 'playing'
+        ? active.timeline.nextBoundary(active.player.currentTime, active.player.duration) : undefined;
+      lastRefs = '';
+      refresh();
+      return;
+    }
     if (active) {
       resume = active.transport.state === 'playing' || active.transport.state === 'buffering';
       resumeRef = active.timeline.eventsAt(active.player.currentTime).at(-1) ?? '';
@@ -213,26 +232,49 @@ function mount(source, doc, params, signal) {
     const request = new AbortController();
     pending = request;
     const old = active;
-    active = undefined;
     noteEnd = undefined;
-    enableTransport(false);
-    showPlaying(false);
+    enableTransport(Boolean(old));
+    if (!old) showPlaying(false);
     error.textContent = '';
-    status.textContent = 'Loading and decoding recording…';
+    status.textContent = 'Preloading instrument angles…';
     let player;
     /** @type {ReturnType<typeof createSynchronizedMediaPlayer> | undefined} */
     let transport;
     try {
-      await old?.transport.dispose();
       request.signal.throwIfAborted();
       context ??= new AudioContext();
       player = createBufferedAudioPlayer({ context });
       const loadingPlayer = player;
-      const buffer = await source.use(track.url, (url) => loadingPlayer.loadAudio(url, { signal: request.signal }));
+      const instrument = instruments.find((item) => item.angles.some((angle) => angle.track.url === track.url));
+      if (!instrument) throw new Error('Recording has no instrument');
+      const tracks = new Set();
+      const failures = new Map();
+      const queue = [...instrument.angles];
+      await Promise.all([0, 1].map(async () => {
+        while (queue.length) {
+          const angle = queue.shift();
+          if (!angle) break;
+          try {
+            const buffer = await source.use(angle.track.url,
+              (url) => loadingPlayer.loadAudio(url, { signal: request.signal }));
+            request.signal.throwIfAborted();
+            loadingPlayer.addAudio(buffer, { id: angle.track.url, gain: angle.track.url === track.url ? 1 : 0 });
+            tracks.add(angle.track.url);
+          } catch (reason) {
+            request.signal.throwIfAborted();
+            failures.set(angle.track.url, reason);
+          }
+        }
+      }));
       request.signal.throwIfAborted();
+      if (failures.has(track.url)) throw failures.get(track.url);
       const timeline = recordingTimeline(spineIds, track);
-      player.addAudio(buffer, { id: 'recording' });
       player.setRate(rate / 100);
+      if (old && active === old) {
+        resume = old.transport.state === 'playing' || old.transport.state === 'buffering';
+        resumeRef = old.timeline.eventsAt(old.player.currentTime).at(-1) ?? '';
+        resumeOccurrence = resumeRef ? old.timeline.occurrenceAt(resumeRef, old.player.currentTime) : 0;
+      }
       if (resumeRef) player.seek(timeline.resolve(resumeRef, resumeOccurrence).time);
       player.addEventListener('error', (event) => {
         if (active?.player === loadingPlayer && event instanceof CustomEvent) report(event.detail.error);
@@ -243,38 +285,52 @@ function mount(source, doc, params, signal) {
           async seek(seconds) {
             await feed.ready;
             if (active?.player !== loadingPlayer || !feed.timeline) return;
-            await feed.presenter?.seek(videoPosition(feed.timeline, seconds));
+            const position = videoPosition(feed.timeline, seconds);
+            feed.offset = position - seconds;
+            await feed.presenter?.seek(position);
           },
           async present(seconds) {
             if (active?.player !== loadingPlayer || !feed.timeline) return;
-            await feed.presenter?.present(videoPosition(feed.timeline, seconds));
-          },
-          isBuffering(seconds) {
-            return Boolean(feed.ready || (feed.timeline
-              && feed.presenter?.isBuffering(videoPosition(feed.timeline, seconds))));
-          },
-          async whenReady() {
-            await feed.ready;
-            if (active?.player === loadingPlayer) await feed.presenter?.whenReady();
+            if (feed.ready) return;
+            const presenter = feed.presenter;
+            try {
+              await presenter?.present(Math.max(0, seconds + (feed.offset ?? 0)));
+            } catch (reason) {
+              if (feed.presenter !== presenter) return;
+              presenter?.dispose();
+              feed.presenter = undefined;
+              feed.timeline = undefined;
+              feed.canvas.hidden = true;
+              feed.status.textContent = `Video unavailable: ${reason instanceof Error ? reason.message : String(reason)}`;
+              feed.status.hidden = false;
+            }
           }
         }))
       });
-      active = { url: track.url, player, transport, timeline };
+      await old?.transport.dispose();
+      request.signal.throwIfAborted();
+      active = { url: track.url, player, transport, tracks, timeline };
+      if (pending === request) pending = undefined;
       const shouldPlay = resume;
       resume = false;
       resumeRef = '';
       if (shouldPlay && player.state !== 'ended') await start(active);
       else await transport.seek(player.currentTime);
       request.signal.throwIfAborted();
+      if (active?.player !== player || pending) return;
       enableTransport(true);
       status.textContent = 'Recording ready';
+      if (failures.size) {
+        report(new Error(`${failures.size} angle recording(s) unavailable: ${[...failures.values()]
+          .map((reason) => reason instanceof Error ? reason.message : String(reason)).join('; ')}`));
+      }
       refresh();
     } catch (reason) {
       if (active?.player === player) active = undefined;
       if (transport) await transport.dispose();
       else await player?.dispose();
       if (!request.signal.aborted) {
-        enableTransport(false);
+        enableTransport(Boolean(active));
         status.textContent = 'Recording unavailable. Select another angle or instrument, or reload assets.';
         const filename = decodeURIComponent(new URL(track.url).pathname.split('/').at(-1) ?? '');
         report(new Error(`${filename}: ${reason instanceof Error ? reason.message : String(reason)}`));
@@ -329,9 +385,12 @@ function mount(source, doc, params, signal) {
         return;
       }
       const timeline = recordingTimeline(spineIds, instrument.video.track);
-      presenter = createVideoPresenter(picture);
+      presenter = createVideoPresenter(picture, { seekOnGap: false });
       controller.signal.addEventListener('abort', cancelPrime, { once: true });
-      await presenter.seek(videoPosition(timeline, active?.player.currentTime ?? 0));
+      const seconds = active?.player.currentTime ?? 0;
+      const position = videoPosition(timeline, seconds);
+      feed.offset = position - seconds;
+      await presenter.seek(position);
       if (controller.signal.aborted) return;
       feed.timeline = timeline;
       feed.presenter = presenter;
@@ -377,7 +436,6 @@ function mount(source, doc, params, signal) {
       void seek(noteEnd);
       noteEnd = undefined;
     }
-    if (transport.state === 'ended' && lastState !== 'ended') void seek(player.currentTime);
     const seconds = player.currentTime;
     if (transport.state === 'buffering') status.textContent = 'Buffering video…';
     else if (lastState === 'buffering') status.textContent = 'Recording ready';
