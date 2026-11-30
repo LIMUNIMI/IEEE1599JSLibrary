@@ -1,6 +1,6 @@
 {
   "name": "ieee1599jslibrary",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.10.1",
@@ -17,6 +17,9 @@
     "types:check": "pnpm run types:build && tsc --project tsconfig.types-test.json",
     "prepack": "pnpm run types:build",
     "docs:build": "node tools/docs/build.js",
+    "docs:archive": "node tools/docs/releases.js archive",
+    "docs:restore": "node tools/docs/releases.js restore",
+    "release:check": "node tools/release.js",
     "schema:generate": "node tools/schema/generate.js",
     "schema:check": "node tools/schema/generate.js --check"
   },

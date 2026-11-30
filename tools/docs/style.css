@@ -27,6 +27,8 @@ nav {
 /* Slate on orange keeps WCAG AA contrast; white on orange does not. */
 nav a { color: var(--ieee-slate); text-decoration: none; }
 nav a:first-child { text-transform: none; font-size: 1.15em; }
+nav label { margin-left: auto; text-transform: none; }
+select[data-doc-version] { font: inherit; max-width: 100%; }
 nav a:hover, nav a:focus-visible { color: #fff; text-decoration: underline; }
 main {
   max-width: 75rem; margin: auto; padding: 1.5rem 2rem; overflow-wrap: anywhere;

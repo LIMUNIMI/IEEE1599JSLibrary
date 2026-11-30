@@ -35,6 +35,7 @@ Group pause must not suspend an AudioContext shared by unrelated players.
 
 | Status | Decision |
 | --- | --- |
+| Confirmed (2026-11-30) | Start library/API SemVer at 0.1.0 alpha (`0.1.0-alpha.1`). Keep development docs at the Pages root and archived release docs under version-specific paths with a guide/API selector. Core runtime dependencies remain zero; optional media readers stay opt-in. |
 | Confirmed (DmITE only, 2026-11-29) | Predecode every angle of the audible instrument and switch angles by gain within a running Web Audio group. Anchor videos when playback starts and on explicit note/seek navigation; permit drift between performances instead of continuous score-event correction or pausing audio for video starvation. Other applications retain their synchronized-group rebuffering policy. |
 | Confirmed | D01-D14 in the [brief](modernization.md). |
 | Proposed | One synchronized group per player; readiness barrier and common scheduled start; decoded-video queues bounded; streaming audio via AudioDecoder and AudioWorklet. |

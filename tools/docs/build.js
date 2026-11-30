@@ -3,6 +3,9 @@ import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:f
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXAMPLE_FILES, renderGuide } from './site.js';
+import { snapshotCurrent, versionNavigation, writeVersionIndex } from './versions.js';
+import { VERSION } from '../../src/version.js';
+import { checkRelease } from '../release.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = join(root, '_site');
@@ -28,11 +31,15 @@ async function copySource(directory) {
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
+checkRelease(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version);
 const app = await Application.bootstrapWithPlugins({
-  options: join(root, 'typedoc.json')
+  options: join(root, 'typedoc.json'),
+  name: `IEEE1599JSLibrary API ${VERSION}`
 });
 app.renderer.hooks.on('content.begin', (context) =>
-  JSX.createElement('p', {}, JSX.createElement('a', { href: context.relativeURL('../index.html') }, 'Documentation home')));
+  JSX.createElement('div', {},
+    JSX.createElement('p', {}, JSX.createElement('a', { href: context.relativeURL('../index.html') }, 'Documentation home')),
+    JSX.createElement(JSX.Raw, { html: versionNavigation(context.relativeURL('../')) })));
 const project = await app.convert();
 if (!project) throw new Error('API documentation conversion failed');
 app.validate(project);
@@ -54,9 +61,12 @@ for (const path of guides) {
 }
 await copyFile(join(output, 'README.html'), join(output, 'index.html'));
 await copy('tools/docs/style.css', 'site.css');
+await copy('tools/docs/version-switcher.js', 'version-switcher.js');
 await copy('schema/ieee1599.dtd');
 await copy('LICENSE');
 await copySource('src');
 for (const path of EXAMPLE_FILES) await copy(path);
 await writeFile(join(output, '.nojekyll'), '');
+await snapshotCurrent(output);
+await writeVersionIndex(output);
 console.info('Documentation and asset-free examples generated in _site.');

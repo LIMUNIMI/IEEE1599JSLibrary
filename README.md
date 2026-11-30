@@ -1,6 +1,8 @@
 # IEEE1599JSLibrary
 
 A modernized, reusable JavaScript library for web players using IEEE 1599.
+Current library/API baseline: **0.1.0 alpha (`0.1.0-alpha.1`)**; see the
+[version policy and versioned documentation](docs/versioning.md).
 It includes a complete, DTD-validated IEEE 1599 document model covering all
 six layers with first-class Spine and LOS, plus a player projection, timeline lookups,
 predecoded Web Audio, experimental bounded native streaming,
@@ -31,6 +33,8 @@ in your browser, uploads nothing and uses no persistent storage.
 - [Capability evidence and limitations](docs/capabilities.md)
 - [Test against a local IEEE 1599 corpus](docs/corpus-testing.md)
 - [Build and publish the documentation](docs/publishing.md)
+- [Library/API versions and release snapshots](docs/versioning.md)
+- [Dependencies for library users](docs/consumer-dependencies.md)
 - [Changelog](CHANGELOG.md)
 - [Agent entry point](AGENTS.md)
 

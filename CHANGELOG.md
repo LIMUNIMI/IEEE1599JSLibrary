@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Establish the 0.1.0 alpha baseline as `0.1.0-alpha.1`, export `VERSION` and
+  `RELEASE_CHANNEL`, and validate package/API/tag consistency.
+- Build standalone versioned documentation snapshots with a selector in guides
+  and API pages. Preserve released snapshots as GitHub Release archives and
+  restore them before Pages deployment. Keep development at the existing URL.
+- Verify production-only archive installation and document the zero-dependency
+  core, optional Mediabunny peer, and development-only toolchain.
+
 - Preload every angle of the audible DmITE instrument and switch its running
   audio sources by gain for immediate angle changes. Keep the old instrument
   playing while a replacement preloads. Anchor video synchronization at start

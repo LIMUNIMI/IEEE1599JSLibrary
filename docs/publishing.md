@@ -24,6 +24,11 @@ Release with the package archive. The package remains private and is **not**
 published to npm; changing that requires a separate publication and licensing
 decision.
 
+Library and API versions follow [the version policy](versioning.md), starting
+with `0.1.0-alpha.1`. Releases also attach an immutable
+`documentation-<version>.tgz` archive. Prerelease versions are marked as
+GitHub prereleases. No tag or release is created by a local docs build.
+
 ## Local build
 
 Use [Node.js 26 LTS](https://nodejs.org/en/about/previous-releases) and the
@@ -46,6 +51,9 @@ Use `pnpm run test:artifacts` to build and serve the real site under a
 repository path, load the inspector sample, and verify the packed archive's
 exports, native AudioWorklet playback and exclusions without installing the
 optional peer.
+It also tests the guide/API version selector and a fresh production-only
+consumer installation, as described in the
+[dependency audit](consumer-dependencies.md).
 It uses Edge by default on Windows; to use another browser, install it with
 `pnpm exec playwright-core install chromium` and set `BROWSER=chromium`.
 
@@ -72,6 +80,16 @@ Without that variable, `main` uploads a `documentation-site` artifact instead
 of deploying it. To preview it, download it from the workflow run's
 **Artifacts** section, unzip it, and serve the extracted directory over
 localhost as above.
+
+Before deployment, `pnpm run docs:restore` downloads the exact documentation
+archives attached to published releases and regenerates `versions.json`.
+It needs the `gh` CLI and `GH_REPO=owner/repository` (plus `GH_TOKEN` in CI).
+The existing root URL remains development; `/versions/v<version>/` contains
+the release's guides, API, modules and examples. Releases preserve their own
+tooling output instead of being rebuilt with the latest code. Publishing a
+release or manually dispatching the workflow also refreshes the selector.
+The release job has `actions: write` solely to dispatch this refresh after
+its `GITHUB_TOKEN` creates a release.
 
 To set up deployment on a fork or a new repository, first verify that the
 GitHub plan and organization policy allow the intended site visibility. GitHub Free cannot publish Pages from a private

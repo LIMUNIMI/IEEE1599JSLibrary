@@ -8,6 +8,13 @@ not published to npm. Optional UI lives in separate modules. If you want a
 player for your own IEEE 1599 material rather than an API tour, follow
 [Build your own player](build-your-player.md).
 
+Current API version: **`0.1.0-alpha.1`**. Import `VERSION` and
+`RELEASE_CHANNEL` to inspect it at runtime. Use the documentation version
+selector to match your installed release; see [versioning](versioning.md).
+Library users need none of the development tools: the only optional runtime
+package is Mediabunny for the container reader. See the
+[consumer dependency audit](consumer-dependencies.md).
+
 ## Choose the data API
 
 | Need | Starting point |

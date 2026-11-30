@@ -7,12 +7,19 @@ import { resolve, join } from 'node:path';
 import { test } from 'node:test';
 import { startStaticServer } from '../tools/serve.js';
 import { launchTestBrowser } from './browser/harness.js';
+import { VERSION } from '../src/version.js';
+import { writeVersionIndex } from '../tools/docs/versions.js';
 
 test('the published documentation serves its bundled inspector example under a repository prefix', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ieee1599-site-'));
   let host, browser;
   try {
     await cp('_site', join(root, 'IEEE1599JSLibrary'), { recursive: true });
+    const older = join(root, 'IEEE1599JSLibrary', 'versions', 'v0.0.1');
+    await mkdir(older);
+    await writeFile(join(older, 'index.html'), '<!doctype html><title>Older documentation</title>');
+    await writeFile(join(older, 'documentation.json'), JSON.stringify({ version: '0.0.1' }));
+    await writeVersionIndex(join(root, 'IEEE1599JSLibrary'));
     host = await startStaticServer({ root, port: 0 });
     browser = await launchTestBrowser();
     const page = await browser.newPage();
@@ -61,6 +68,23 @@ test('the published documentation serves its bundled inspector example under a r
     await page.waitForFunction(() => globalThis.document.querySelector('#score img')?.naturalWidth === 100);
     assert.equal(await page.locator('#title').textContent(), 'Local published player');
     assert.deepEqual(mediaRequests, []);
+    const directory = `versions/v${VERSION}`;
+    await page.goto(`${host.url}IEEE1599JSLibrary/docs/getting-started.html#choose-the-data-api`);
+    const version = page.getByLabel('Documentation version');
+    await page.waitForFunction(() => !globalThis.document.querySelector('[data-doc-version]').disabled);
+    await version.selectOption(`${directory}/`);
+    await page.waitForURL(`**/${directory}/docs/getting-started.html#choose-the-data-api`);
+    await page.waitForFunction(() => !globalThis.document.querySelector('[data-doc-version]').disabled);
+    await version.selectOption('./');
+    await page.waitForURL(`${host.url}IEEE1599JSLibrary/docs/getting-started.html#choose-the-data-api`);
+    await page.waitForFunction(() => !globalThis.document.querySelector('[data-doc-version]').disabled);
+    await version.selectOption('versions/v0.0.1/');
+    await page.waitForURL(`${host.url}IEEE1599JSLibrary/versions/v0.0.1/`);
+    await page.goto(`${host.url}IEEE1599JSLibrary/api/index.html`);
+    await page.waitForFunction(() => !globalThis.document.querySelector('[data-doc-version]').disabled);
+    await page.getByLabel('Documentation version').selectOption(`${directory}/`);
+    await page.waitForURL(`**/${directory}/api/index.html`);
+    assert.equal((await globalThis.fetch(`${host.url}IEEE1599JSLibrary/${directory}/examples/dmite/assets/params.xml`)).status, 404);
   } finally {
     await browser?.close();
     await host?.close();
@@ -90,6 +114,33 @@ test('the actual archive resolves exports without the optional peer and loads it
     execFileSync(globalThis.process.execPath, ['--input-type=module', '-e',
       `await Promise.all(${JSON.stringify(imports)}.map((specifier) => import(specifier)))`],
     { cwd: join(root, 'package') });
+    const consumer = join(root, 'consumer');
+    await mkdir(consumer);
+    await writeFile(join(consumer, 'package.json'), JSON.stringify({
+      private: true, type: 'module', dependencies: { [name]: `file:${archive.replaceAll('\\', '/')}` }
+    }));
+    const pnpm = globalThis.process.env.npm_execpath;
+    assert.ok(pnpm, 'Run artifact checks through pnpm');
+    const script = /\.[cm]?js$/.test(pnpm);
+    execFileSync(script ? globalThis.process.execPath : pnpm, [
+      ...(script ? [pnpm] : []), 'install', '--prod', '--ignore-scripts'],
+      { cwd: consumer, stdio: 'pipe' });
+    const result = execFileSync(globalThis.process.execPath, ['--input-type=module', '-e', `
+      import { createRequire } from 'node:module';
+      const require = createRequire(import.meta.url);
+      await Promise.all(${JSON.stringify(imports)}.map((specifier) => import(specifier)));
+      const { VERSION } = await import(${JSON.stringify(name)});
+      if (VERSION !== ${JSON.stringify(version)}) throw new Error('Wrong installed version');
+      for (const dependency of ['mediabunny', 'typedoc', 'marked', 'eslint', 'typescript', 'playwright-core']) {
+        try { require.resolve(dependency); } catch (error) {
+          if (error.code === 'MODULE_NOT_FOUND') continue;
+          throw error;
+        }
+        throw new Error('Unnecessary consumer dependency installed: ' + dependency);
+      }
+      console.log('Production-only consumer imports all exports without runtime packages');
+    `], { cwd: consumer, encoding: 'utf8' });
+    assert.match(result, /without runtime packages/);
     host = await startStaticServer({ root, port: 0 });
     browser = await launchTestBrowser();
     const page = await browser.newPage();

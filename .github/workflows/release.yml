@@ -30,7 +30,7 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - run: node -e "if ('v' + require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
+      - run: pnpm run release:check
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm test
@@ -56,6 +56,8 @@ jobs:
         if: matrix.browser == 'chromium'
         env:
           BROWSER: chromium
+      - run: pnpm run docs:archive
+        if: matrix.browser == 'chromium'
       - uses: actions/upload-artifact@v7
         if: matrix.browser == 'chromium'
         with:
@@ -66,12 +68,25 @@ jobs:
   release:
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: verified-package
           path: release-dist
-      - run: gh release create "$GITHUB_REF_NAME" release-dist/*.tgz --generate-notes
+      - name: Publish package and immutable documentation snapshot
+        run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release-dist/*.tgz --verify-tag --generate-notes "${prerelease[@]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      # Releases created with GITHUB_TOKEN do not trigger another workflow.
+      - name: Refresh Pages with the new documentation snapshot
+        run: gh workflow run pages.yml --repo "$GH_REPO" --ref main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

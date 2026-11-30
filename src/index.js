@@ -26,3 +26,4 @@ export { BufferedAudioPlayer, createBufferedAudioPlayer } from './media/buffered
 export { createStreamingAudioPlayer } from './media/streaming-audio.js';
 export { createSynchronizedMediaPlayer } from './media/synchronized-player.js';
 export { createLogger } from './diagnostics/logger.js';
+export { VERSION, RELEASE_CHANNEL } from './version.js';
