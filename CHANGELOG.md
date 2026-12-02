@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Respect IIIF server size limits and advertised sizes when opening score
+  images from `info.json`. Preserve explicit crop and rotation requests without
+  fetching a full-image fallback.
+
 - Establish the 0.1.0 alpha baseline as `0.1.0-alpha.1`, export `VERSION` and
   `RELEASE_CHANNEL`, and validate package/API/tag consistency.
 - Build standalone versioned documentation snapshots with a selector in guides
@@ -72,6 +76,14 @@
 - Protect the current DmITE video feed from stale requests, let users pause
   embedding startup, and preserve usable keyboard focus at score boundaries
   without rewriting unchanged highlights.
+- Serialize overlapping asynchronous audio seeks so the latest seek determines
+  both the audio and video position. Snapshot timeline Spine order, recover
+  starter-player score following when a local page cannot load, and keep
+  historical documentation archives independent of the current example
+  allowlist while rejecting private asset directories.
+- Require all three DmITE video feeds and rendered frames before browser tests
+  consider the player ready. Extract angle preloading, panel wiring and video
+  feed lifecycle into focused example modules without changing the interface.
 - Include the public inspector sample in the generated site. Gate Pages and
   tagged releases on browser and artifact checks; add synthetic cross-origin
   MP4 range, H.264 and AAC decode evidence.

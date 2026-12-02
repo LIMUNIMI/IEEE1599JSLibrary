@@ -112,6 +112,24 @@ test('starter explains a missing recording and recovers with another one', async
   }
 });
 
+test('starter keeps score following alive when an indexed local page is unavailable', async () => {
+  const tab = await harness.browser.newPage();
+  tab.setDefaultTimeout(5000);
+  try {
+    await serveMaterials(tab, 'page-2.svg');
+    await tab.goto(`${harness.base}examples/starter/index.html?document=materials/piece.xml`);
+    await tab.locator('summary').click();
+    await tab.getByRole('button', { name: 'Open', exact: true }).click();
+    await tab.getByRole('button', { name: 'Play' }).click();
+    await tab.locator('#status').getByText('Could not load score image').waitFor();
+    await tab.locator('#now').getByText(/^b at /).waitFor();
+    assert.equal(await tab.locator('#score img').evaluate((image) => image.naturalWidth), 100);
+    assert.equal(await tab.locator('#page').textContent(), 'Page 1 of 2');
+  } finally {
+    await tab.close();
+  }
+});
+
 test('starter opens a private nested folder, switches recordings and clears without uploads or storage', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'starter-folder-'));
   const tab = await harness.browser.newPage();

@@ -8,6 +8,7 @@ import { VERSION, RELEASE_CHANNEL } from '../src/index.js';
 import { checkRelease, releaseChannel } from '../tools/release.js';
 import { compareVersions, snapshotCurrent, versionDirectory, writeVersionIndex } from '../tools/docs/versions.js';
 import { restoreArchive, validateArchiveEntries } from '../tools/docs/releases.js';
+import { EXAMPLE_FILES } from '../tools/docs/site.js';
 
 test('package, exported API and release tag share one SemVer identity', async () => {
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -65,4 +66,18 @@ test('restoring documentation rejects traversal and private asset paths', () => 
     assert.throws(() => validateArchiveEntries([`${prefix}${file}`], VERSION));
   }
   assert.throws(() => validateArchiveEntries(['/outside'], VERSION), /Unsafe/);
+});
+
+test('historical public examples remain restorable when the current example allowlist changes', () => {
+  const file = 'tests/fixtures/all-layers.xml';
+  const index = EXAMPLE_FILES.indexOf(file);
+  try {
+    EXAMPLE_FILES.splice(index, 1);
+    validateArchiveEntries([`${versionDirectory(VERSION)}/${file}`], VERSION);
+  } finally {
+    EXAMPLE_FILES.splice(index, 0, file);
+  }
+  assert.throws(() => validateArchiveEntries([
+    `${versionDirectory(VERSION)}/examples/dmite/assets/`
+  ], VERSION), /Private directory/);
 });

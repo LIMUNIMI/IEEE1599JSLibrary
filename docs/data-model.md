@@ -99,11 +99,11 @@ example, enumerated attributes become string unions.
   content (see below).
 - `resolveURL(path)`, which resolves `file_name` values against `baseURL`.
 
-An IIIF Image API `info.json` URL is an ordinary `graphic_instance/@file_name`
-in the notational layer; it needs no new DTD attribute or model extension.
-The [optional score UI](score-ui.md#ieee-1599-images-from-an-iiif-server) resolves
-the image service and retains full-image source coordinates. Model parsing
-itself does not make IIIF network requests.
+IIIF Image API `info.json` and explicit image requests are ordinary
+`graphic_instance/@file_name` URLs; they need no DTD extension. The [optional
+score UI](score-ui.md#ieee-1599-images-from-an-iiif-server) resolves metadata
+URLs using full-image coordinates and loads explicit requests using the
+returned image's coordinates. Model parsing itself makes no IIIF requests.
 
 | Layer | Contents (see the [reference](schema-reference.md#elements-by-layer)) |
 | --- | --- |

@@ -1,9 +1,10 @@
 import { createBufferedAudioPlayer, createSynchronizedMediaPlayer, createPlayerProjection, parseIEEE1599Document } from '../../src/index.js';
 import { scoreCanvas } from '../shared/score.js';
-import { createVideoPresenter, openVideo } from '../shared/video.js';
 import { createAssetSource } from './assets.js';
-import { createAngleKnob } from './knob.js';
 import { instrumentCatalogue, recordingTimeline } from './model.js';
+import { mountListeningPanels } from './panels.js';
+import { preloadInstrumentAngles } from './preload.js';
+import { createVideoFeedManager } from './video-feeds.js';
 
 /** @template {HTMLElement} T @param {string} id @param {{new(): T}} type */
 function element(id, type) {
@@ -117,17 +118,20 @@ function mount(source, doc, params, signal) {
   let lastState = '';
   let shown = 0;
   let frame = 0;
-  let selected = 1;
-  /** @typedef {{canvas: HTMLCanvasElement, status: HTMLElement,
-   *   controller?: AbortController, presenter?: ReturnType<typeof createVideoPresenter>,
-   *   ready?: Promise<void>,
-   *   offset?: number,
-   *   timeline?: ReturnType<typeof recordingTimeline>}} VideoFeed */
-  /** @type {VideoFeed[]} */
-  const videoFeeds = [];
   const listeners = { signal };
   const view = scoreCanvas(canvas, seekEvent, 'rgba(228, 21, 28, 0.45)');
   const pageList = () => editions[Number(edition.value)].pages;
+  const videoFeedManager = createVideoFeedManager({
+    source,
+    instruments,
+    spineIds,
+    getActive: () => active,
+    videoPosition,
+    onRenderError(reason) {
+      status.textContent = 'Video synchronization interrupted.';
+      report(reason);
+    }
+  });
 
   async function showPage() {
     const request = ++shown;
@@ -247,25 +251,9 @@ function mount(source, doc, params, signal) {
       const loadingPlayer = player;
       const instrument = instruments.find((item) => item.angles.some((angle) => angle.track.url === track.url));
       if (!instrument) throw new Error('Recording has no instrument');
-      const tracks = new Set();
-      const failures = new Map();
-      const queue = [...instrument.angles];
-      await Promise.all([0, 1].map(async () => {
-        while (queue.length) {
-          const angle = queue.shift();
-          if (!angle) break;
-          try {
-            const buffer = await source.use(angle.track.url,
-              (url) => loadingPlayer.loadAudio(url, { signal: request.signal }));
-            request.signal.throwIfAborted();
-            loadingPlayer.addAudio(buffer, { id: angle.track.url, gain: angle.track.url === track.url ? 1 : 0 });
-            tracks.add(angle.track.url);
-          } catch (reason) {
-            request.signal.throwIfAborted();
-            failures.set(angle.track.url, reason);
-          }
-        }
-      }));
+      const { tracks, failures } = await preloadInstrumentAngles({
+        player: loadingPlayer, source, instrument, selectedURL: track.url, signal: request.signal
+      });
       request.signal.throwIfAborted();
       if (failures.has(track.url)) throw failures.get(track.url);
       const timeline = recordingTimeline(spineIds, track);
@@ -281,31 +269,7 @@ function mount(source, doc, params, signal) {
       }, { signal: request.signal });
       transport = createSynchronizedMediaPlayer({
         audio: player,
-        videos: videoFeeds.map((feed) => ({
-          async seek(seconds) {
-            await feed.ready;
-            if (active?.player !== loadingPlayer || !feed.timeline) return;
-            const position = videoPosition(feed.timeline, seconds);
-            feed.offset = position - seconds;
-            await feed.presenter?.seek(position);
-          },
-          async present(seconds) {
-            if (active?.player !== loadingPlayer || !feed.timeline) return;
-            if (feed.ready) return;
-            const presenter = feed.presenter;
-            try {
-              await presenter?.present(Math.max(0, seconds + (feed.offset ?? 0)));
-            } catch (reason) {
-              if (feed.presenter !== presenter) return;
-              presenter?.dispose();
-              feed.presenter = undefined;
-              feed.timeline = undefined;
-              feed.canvas.hidden = true;
-              feed.status.textContent = `Video unavailable: ${reason instanceof Error ? reason.message : String(reason)}`;
-              feed.status.hidden = false;
-            }
-          }
-        }))
+        videos: videoFeedManager.synchronizedViews(loadingPlayer)
       });
       await old?.transport.dispose();
       request.signal.throwIfAborted();
@@ -354,78 +318,10 @@ function mount(source, doc, params, signal) {
     return Math.max(0, videoAnchor + seconds - audioAnchor);
   }
 
-  /** @param {VideoFeed} feed @param {number} index */
-  async function loadVideo(feed, index) {
-    feed.controller?.abort();
-    feed.presenter?.dispose();
-    feed.presenter = undefined;
-    feed.timeline = undefined;
-    feed.canvas.hidden = true;
-    const controller = new AbortController();
-    feed.controller = controller;
-    const instrument = instruments[index];
-    if (!instrument.video) {
-      feed.status.textContent = 'No indexed video for this instrument.';
-      feed.status.hidden = false;
-      return;
-    }
-
-    feed.status.textContent = 'Opening video…';
-    feed.status.hidden = false;
-    /** @type {Awaited<ReturnType<typeof openVideo>> | undefined} */
-    let picture;
-    /** @type {ReturnType<typeof createVideoPresenter> | undefined} */
-    let presenter;
-    const cancelPrime = () => presenter?.dispose();
-    try {
-      picture = await source.media(instrument.video.path,
-        (input) => openVideo(input, feed.canvas, controller.signal));
-      if (controller.signal.aborted) {
-        picture.dispose();
-        return;
-      }
-      const timeline = recordingTimeline(spineIds, instrument.video.track);
-      presenter = createVideoPresenter(picture, { seekOnGap: false });
-      controller.signal.addEventListener('abort', cancelPrime, { once: true });
-      const seconds = active?.player.currentTime ?? 0;
-      const position = videoPosition(timeline, seconds);
-      feed.offset = position - seconds;
-      await presenter.seek(position);
-      if (controller.signal.aborted) return;
-      feed.timeline = timeline;
-      feed.presenter = presenter;
-      feed.canvas.hidden = false;
-      feed.status.hidden = true;
-    } catch (reason) {
-      if (presenter) presenter.dispose();
-      else picture?.dispose();
-      if (feed.controller === controller && !controller.signal.aborted) {
-        feed.status.textContent = `Video unavailable: ${reason instanceof Error ? reason.message : String(reason)}`;
-        feed.status.hidden = false;
-        feed.canvas.hidden = true;
-      }
-    } finally {
-      controller.signal.removeEventListener('abort', cancelPrime);
-    }
-  }
-
-  /** @param {VideoFeed} feed @param {number} index */
-  function changeVideo(feed, index) {
-    const ready = loadVideo(feed, index).finally(() => {
-      if (feed.ready === ready) feed.ready = undefined;
-    });
-    feed.ready = ready;
-  }
-
   function renderVideos() {
     const recording = active;
     if (!recording) return;
-    void recording.transport.present().catch((reason) => {
-      if (active !== recording) return;
-      recording.transport.pause();
-      status.textContent = 'Video synchronization interrupted.';
-      report(reason);
-    });
+    videoFeedManager.render(recording);
   }
 
   function refresh() {
@@ -463,46 +359,14 @@ function mount(source, doc, params, signal) {
     if (!signal.aborted) frame = requestAnimationFrame(update);
   }
 
-  const template = document.getElementsByTagName('template')[0];
-  const readPanels = ['Left', 'Center', 'Right'].map((label, index) => {
-    const fragment = document.importNode(template.content, true);
-    const block = fragment.querySelector('fieldset');
-    const legend = fragment.querySelector('legend');
-    const radio = fragment.querySelector('input');
-    const instrument = fragment.querySelector('select');
-    const picture = fragment.querySelector('.picture');
-    const videoCanvas = fragment.querySelector('canvas');
-    const videoStatus = fragment.querySelector('.video-status');
-    if (!block || !legend || !radio || !instrument || !(picture instanceof HTMLElement)
-      || !(videoCanvas instanceof HTMLCanvasElement) || !(videoStatus instanceof HTMLElement)) {
-      throw new Error('Missing DmITE panel controls');
-    }
-    legend.textContent = label;
-    radio.checked = index === selected;
-    choices(instrument, indexed(instruments.map((item) => item.label)));
-    const instrumentAngles = () => instruments[Number(instrument.value)].angles;
-    const recording = () => instrumentAngles()[knob.index];
-    const changeAngle = () => {
-      if (selected === index) void selectRecording(recording());
-    };
-    const knob = createAngleKnob({
-      angles: instrumentAngles().map(({ degrees }) => degrees),
-      onChange: changeAngle,
-      signal
-    });
-    picture.append(knob.element);
-    block.disabled = false;
-    instrument.addEventListener('change', () => {
-      knob.setAngles(instrumentAngles().map(({ degrees }) => degrees));
-      changeAngle();
-    }, listeners);
-    radio.addEventListener('change', () => { selected = index; changeAngle(); }, listeners);
-    const feed = { canvas: videoCanvas, status: videoStatus };
-    videoFeeds.push(feed);
-    instrument.addEventListener('change', () => changeVideo(feed, Number(instrument.value)), listeners);
-    panels.append(fragment);
-    changeVideo(feed, Number(instrument.value));
-    return { recording };
+  const listeningPanels = mountListeningPanels({
+    container: panels,
+    instruments,
+    selectedIndex: 1,
+    onRecordingChange: (angle) => { void selectRecording(angle); },
+    onVideoChange: (feed, index) => videoFeedManager.change(feed, index),
+    addVideo: (videoCanvas, videoStatus, index) => videoFeedManager.add(videoCanvas, videoStatus, index),
+    signal
   });
 
   edition.addEventListener('change', showEdition, listeners);
@@ -539,15 +403,12 @@ function mount(source, doc, params, signal) {
   }, listeners);
   changeRate(100);
   showEdition();
-  void selectRecording(readPanels[selected].recording());
+  void selectRecording(listeningPanels.recordingAt(1));
   update();
 
   return () => {
     pending?.abort();
-    for (const feed of videoFeeds) {
-      feed.controller?.abort();
-      feed.presenter?.dispose();
-    }
+    videoFeedManager.dispose();
     cancelAnimationFrame(frame);
     view.dispose();
     void (async () => {

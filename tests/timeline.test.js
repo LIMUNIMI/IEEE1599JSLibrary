@@ -29,6 +29,14 @@ test('rejects duplicate spine events and invalid mappings', () => {
   assert.throws(() => createTimeline(['a'], [{ eventRef: 'a', time: -1 }]), /Invalid/);
 });
 
+test('keeps the original spine order when the caller mutates its input', () => {
+  const spine = ['a', 'b', 'c'];
+  const timeline = createTimeline(spine, [{ eventRef: 'a', time: 0 }, { eventRef: 'c', time: 2 }]);
+  spine.reverse();
+  assert.deepEqual(timeline.resolve('b'), { eventRef: 'a', time: 0, occurrence: 0 });
+  assert.deepEqual(timeline.eventsAt(2), ['c']);
+});
+
 test('maps repeated sections and keeps the repetition when switching performance', () => {
   const first = createTimeline(['a', 'b', 'c'], [
     { eventRef: 'a', time: 0 }, { eventRef: 'b', time: 1 }, { eventRef: 'a', time: 2 },

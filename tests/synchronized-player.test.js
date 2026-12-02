@@ -196,6 +196,38 @@ test('a newer seek converges after an older view callback finishes', async () =>
   await player.dispose();
 });
 
+test('serializes asynchronous audio seeks so the latest command determines audio and video time', async () => {
+  const audio = fakeAudio();
+  const pending = new Map();
+  let startOlder, startNewer;
+  const olderStarted = new Promise((resolve) => { startOlder = resolve; });
+  const newerStarted = new Promise((resolve) => { startNewer = resolve; });
+  const seek = audio.seek.bind(audio);
+  audio.seek = (seconds) => new Promise((resolve) => {
+    audio.calls.push(`seek-start:${seconds}`);
+    pending.set(seconds, () => { seek(seconds); resolve(); });
+    if (seconds === 2) startOlder();
+    if (seconds === 7) startNewer();
+  });
+  let frame = 0;
+  const player = createSynchronizedMediaPlayer({ audio, videos: [{
+    async seek(seconds) { frame = seconds; },
+    async present() {}
+  }] });
+
+  const older = player.seek(2);
+  await olderStarted;
+  const newer = player.seek(7);
+  pending.get(2)();
+  await newerStarted;
+  pending.get(7)();
+  await Promise.all([older, newer]);
+
+  assert.equal(audio.currentTime, 7);
+  assert.equal(frame, 7);
+  await player.dispose();
+});
+
 test('refill checks readiness again after presenting the frozen frame', async () => {
   const audio = fakeAudio();
   let stalled = true;
@@ -243,7 +275,10 @@ test('awaits an asynchronous audio seek before priming video and resuming', asyn
   const audio = fakeAudio();
   const seek = audio.seek.bind(audio);
   let finishSeek;
+  let startSeek;
+  const seekStarted = new Promise((resolve) => { startSeek = resolve; });
   audio.seek = async (seconds) => {
+    startSeek();
     await new Promise((resolve) => { finishSeek = resolve; });
     seek(seconds);
   };
@@ -255,6 +290,7 @@ test('awaits an asynchronous audio seek before priming video and resuming', asyn
   const seeking = player.seek(6);
   assert.equal(audio.state, 'paused');
   assert.deepEqual(positions, [0]);
+  await seekStarted;
   finishSeek();
   await seeking;
   assert.equal(audio.state, 'playing');

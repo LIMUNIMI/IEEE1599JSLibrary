@@ -53,8 +53,9 @@
  * to.resolve(ref, from.occurrenceAt(ref, seconds)).time;
  */
 export function createTimeline(spine, mappings) {
+  const orderedSpine = [...spine];
   const positions = new Map();
-  for (const [index, id] of spine.entries()) {
+  for (const [index, id] of orderedSpine.entries()) {
     if (!id || positions.has(id)) throw new Error(`Invalid or duplicate spine event: ${id}`);
     positions.set(id, index);
   }
@@ -88,16 +89,16 @@ export function createTimeline(spine, mappings) {
       if (position === undefined) throw new Error(`Unknown spine event: ${eventRef}`);
       /** @param {number} i */
       const at = (i) => {
-        const list = times.get(spine[i]);
+        const list = times.get(orderedSpine[i]);
         if (!list) return null;
         const index = Math.min(Math.max(0, Math.trunc(occurrence) || 0), list.length - 1);
-        return { eventRef: spine[i], time: list[index], occurrence: index };
+        return { eventRef: orderedSpine[i], time: list[index], occurrence: index };
       };
       for (let i = position; i >= 0; i--) {
         const found = at(i);
         if (found) return found;
       }
-      for (let i = position + 1; i < spine.length; i++) {
+      for (let i = position + 1; i < orderedSpine.length; i++) {
         const found = at(i);
         if (found) return found;
       }

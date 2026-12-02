@@ -8,9 +8,10 @@ import { loadIIIFImage } from '../adapters/iiif.js';
 
 /**
  * @typedef {object} ScorePage
- * @property {string} url Image URL or IIIF Image API 2/3 `info.json`.
+ * @property {string} url Image URL (including an explicit IIIF request) or IIIF Image API 2/3 `info.json`.
  * @property {readonly {eventRef: string, x1: number, y1: number, x2: number, y2: number}[]} events
- *   Rectangles in full-image source pixels (also for reduced IIIF responses).
+ *   Rectangles in pixels of the referenced image. With `info.json`, use the
+ *   original full-image dimensions even if the server returns a reduced image.
  */
 
 /**
@@ -124,7 +125,7 @@ export function createScoreView({ container, page, onSeek }) {
   overlay.append(cursor);
   wrapper.append(style, image, overlay, alert);
   container.append(wrapper);
-  if (/\/info\.json(?:[?#]|$)/.test(page.url)) {
+  if (/^[^?#]*\/info\.json(?:[?#]|$)/.test(page.url)) {
     loadIIIFImage(page.url, { signal: loading.signal }).then((source) => {
       if (disposed) return;
       width = source.width;

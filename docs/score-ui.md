@@ -76,28 +76,44 @@ URL** in the existing notational `graphic_instance/@file_name`:
 Place this group inside `<notational>` and define `e1` in the Spine.
 `createPlayerProjection()` already resolves that URL relative to the XML.
 `createScoreView()`, the pager and the embedded player detect `info.json`,
-fetch its metadata and request the full image:
-`full/full/0/default.jpg` for Image API 2, or `full/max/0/default.jpg` for 3.
-The image is displayed natively. Rectangles must be expressed in **the full
-underlying image's original pixel coordinates** (`width`/`height` in
-`info.json`), even if the server returns a smaller full image. The overlay's
-coordinate system uses those original dimensions, not the returned JPEG's
-natural size, so zooming and clicking remain aligned.
+fetch the metadata and request the full region. They prefer the largest
+advertised size within the service's limits without upscaling. If no sizes
+are advertised, API 3 uses `max`, which the server caps. API 2 uses `full`
+only if it fits the limits; otherwise it requests a bounded width if the
+profile supports width-based scaling. If no such API 2 size is available,
+the score view reports an error instead of requesting the original anyway.
+With `info.json`, express rectangles in **the original full image's pixels**
+(`width`/`height` in the metadata), even when the response is smaller.
 
-A direct IIIF image-request URL can be used like any other image URL. Without
-`info.json`, its rectangles must use the returned image's pixel dimensions.
-For a service base URL rather than `info.json`, explicitly resolve it:
+To display a particular crop or rotation, use the **complete image request
+URL** in `file_name`, not `info.json`. For example:
+
+```text
+https://images.example.org/iiif/score-page-1/100,50,400,200/160,/90/default.jpg
+```
+
+This requests a 400 by 200 pixel region at `(100, 50)`, scales it to 160
+pixels wide and rotates it 90 degrees clockwise on the server. The score view
+loads that URL as written without fetching metadata or an uncropped image.
+For a direct request, express rectangles in **the returned image's pixels**
+after cropping, scaling and rotation. The server decides whether the requested
+combination is supported; an image failure does not trigger a full-image retry.
+
+To resolve a service base URL programmatically, use the adapter. It also
+accepts a complete image request URL: in that case it fetches sibling
+`info.json` for the metadata and returns the explicit URL unchanged.
 
 ```js
 import { loadIIIFImage } from 'ieee1599jslibrary/adapters/iiif';
 const image = await loadIIIFImage('https://images.example.org/iiif/score-page-1');
-// image: { url, width, height, version }; use width/height for source coordinates.
+// image: { url, width, height, version }; width and height are always
+// the full source dimensions, not the returned representation's size.
 ```
 
 No IIIF Presentation manifests, annotation lists, tiled deep-zoom viewer,
-MEI/MusicXML adapter or authentication flow is included. The service must
-allow metadata fetches with CORS and provide the default JPEG representation;
-unsupported versions, failed requests and malformed metadata are surfaced.
+MEI/MusicXML adapter or authentication flow is included. Metadata resolution
+requires CORS and generates default JPEG requests. Unsupported versions,
+failed requests and malformed metadata are surfaced.
 The client does not crop, rotate, resize, convert, encode or store derivatives.
 IIIF servers can generate representations internally: confirm that your
 institution permits the requested representation and access. An IIIF service

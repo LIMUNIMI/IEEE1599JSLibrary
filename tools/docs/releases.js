@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VERSION } from '../../src/version.js';
-import { EXAMPLE_FILES } from './site.js';
 import { versionDirectory, writeVersionIndex } from './versions.js';
 
 /** @param {string[]} entries @param {string} version @returns {void} Reject non-site files and traversal before extracting. */
@@ -15,16 +14,16 @@ export function validateArchiveEntries(entries, version) {
       throw new Error(`Unsafe documentation archive path: ${path}`);
     }
     const file = path.slice(prefix.length);
-    if (!file || file.endsWith('/')) continue;
     if (/^examples\/(?:[^/]+\/)*(?:assets|local|materials|node_modules|corpus-report)(?:\/|$)/.test(file)) {
       throw new Error(`Private directory in documentation archive: ${file}`);
     }
+    if (!file || file.endsWith('/')) continue;
     const allowed = /^(?:api\/.*|docs\/[^/]+\.html|src\/.*\.js)$/.test(file)
-      || /^examples\/(?:[\w-]+\/)*[\w.-]+\.(?:js|css|html)$/.test(file)
+      || /^examples\/(?:[\w-]+\/)*[\w.-]+\.(?:css|html|js|svg|xml)$/.test(file)
       || ['index.html', 'README.html', 'AGENTS.html', 'CHANGELOG.html', 'schema/README.html',
         'examples/dmite/README.html', 'examples/la-catedral/README.html', 'site.css', 'version-switcher.js',
         'documentation.json', 'schema/ieee1599.dtd', 'LICENSE', '.nojekyll'].includes(file)
-      || EXAMPLE_FILES.includes(file);
+      || file === 'tests/fixtures/all-layers.xml';
     if (!allowed) throw new Error(`Non-public file in documentation archive: ${file}`);
   }
 }

@@ -85,6 +85,7 @@ export function createSynchronizedMediaPlayer({ audio, videos = [] }) {
   let wantsPlay = false;
   let buffering = false;
   let viewWork = Promise.resolve();
+  let audioSeekWork = Promise.resolve();
   /** @type {Promise<void> | undefined} */
   let presenting;
   const events = new EventTarget();
@@ -134,6 +135,23 @@ export function createSynchronizedMediaPlayer({ audio, videos = [] }) {
       if (rejected && !disposed && command === generation) throw rejected.reason;
     });
     viewWork = next.then(() => {}, () => {});
+    return next;
+  }
+
+  /**
+   * Serialize native transport seeks. The audio contract has no cancellation
+   * token, so a newer seek must wait for an in-flight one before applying.
+   * @param {number} command
+   * @param {number} seconds
+   * @returns {Promise<boolean>} Whether this command applied the seek.
+   */
+  function seekAudio(command, seconds) {
+    const next = audioSeekWork.then(async () => {
+      if (disposed || command !== generation) return false;
+      await audio.seek(seconds);
+      return true;
+    });
+    audioSeekWork = next.then(() => {}, () => {});
     return next;
   }
 
@@ -194,7 +212,7 @@ export function createSynchronizedMediaPlayer({ audio, videos = [] }) {
       publishState();
       wantsPlay = true;
       try {
-        if (audio.state === 'ended') await audio.seek(0);
+        if (audio.state === 'ended' && !await seekAudio(command, 0)) return;
         if (command !== generation || disposed) return;
         await updateViews(command, 'seek', audio.currentTime);
         if (command === generation && wantsPlay && !disposed) await audio.play();
@@ -224,7 +242,7 @@ export function createSynchronizedMediaPlayer({ audio, videos = [] }) {
       const resume = wantsPlay || audio.state === 'playing';
       audio.pause();
       try {
-        await audio.seek(seconds);
+        if (!await seekAudio(command, seconds)) return;
         if (command !== generation || disposed) return;
         await updateViews(command, 'seek', audio.currentTime);
         if (command !== generation || disposed) return;

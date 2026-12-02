@@ -37,10 +37,19 @@ export function playableRecordings(piece) {
  * Index of the first score page showing any of the given events, or `-1`.
  * @param {readonly ScorePage[]} pages
  * @param {readonly string[]} eventRefs
+ * @param {ReadonlySet<number>} [unavailablePages]
  * @returns {number}
  */
-export function pageShowing(pages, eventRefs) {
-  return pages.findIndex((page) => page.events.some((event) => eventRefs.includes(event.eventRef)));
+export function pageShowing(pages, eventRefs, unavailablePages = new Set()) {
+  const matching = pages.findIndex((page) => page.events.some((event) => eventRefs.includes(event.eventRef)));
+  if (matching < 0 || !unavailablePages.has(matching)) return matching;
+  for (let index = matching + 1; index < pages.length; index++) {
+    if (!unavailablePages.has(index)) return index;
+  }
+  for (let index = matching - 1; index >= 0; index--) {
+    if (!unavailablePages.has(index)) return index;
+  }
+  return -1;
 }
 
 /** Everything belonging to the document currently open. */
@@ -54,6 +63,7 @@ const session = {
   /** @type {ReturnType<typeof createAssetSource> | null} */ source: null,
   /** @type {ScorePage[]} */ pages: [],
   /** @type {string[]} */ spine: [],
+  /** @type {Set<number>} */ unavailablePages: new Set(),
   pageIndex: -1,
   frame: 0
 };
@@ -64,21 +74,33 @@ const session = {
  */
 function showPage(index) {
   if (index < 0 || index >= session.pages.length) return;
+  if (session.unavailablePages.has(index)) return;
   let page = session.pages[index];
   try {
     if (session.source) page = { ...page, url: session.source.imageURL(page.url) };
   } catch (error) {
+    session.unavailablePages.add(index);
     report(error);
     return;
   }
-  session.view?.dispose();
-  session.pageIndex = index;
-  session.view = createScoreView({
+  const view = createScoreView({
     container: element('#score'),
     page,
     onSeek: (eventRef) => {
       if (session.player && session.timeline) session.player.seek(session.timeline.resolve(eventRef).time);
     }
+  });
+  session.view?.dispose();
+  session.pageIndex = index;
+  session.view = view;
+  view.ready.catch((error) => {
+    if (session.view !== view) return;
+    session.unavailablePages.add(index);
+    report(error);
+    const current = session.timeline?.eventsAt(session.player?.currentTime ?? 0) ?? [];
+    const fallback = pageShowing(session.pages, current, session.unavailablePages);
+    if (fallback >= 0 && fallback !== session.pageIndex) showPage(fallback);
+    refresh();
   });
   element('#page').textContent = `Page ${index + 1} of ${session.pages.length}`;
   element('#previous').disabled = index === 0;
@@ -96,8 +118,8 @@ function refresh() {
   const { player, timeline } = session;
   if (!player || !timeline) return;
   const current = timeline.eventsAt(player.currentTime);
-  const target = pageShowing(session.pages, current);
-  if (target >= 0 && target !== session.pageIndex && player.state === 'playing') return showPage(target);
+  const target = pageShowing(session.pages, current, session.unavailablePages);
+  if (target >= 0 && target !== session.pageIndex && player.state === 'playing') showPage(target);
   session.view?.highlight(current);
   element('#now').textContent = `${current.join(', ') || '—'} at ${player.currentTime.toFixed(2)} s`;
   if (player.state === 'playing') session.frame = requestAnimationFrame(refresh);
@@ -152,7 +174,7 @@ async function useRecording(recording, signal) {
 async function close() {
   const previous = { ...session };
   Object.assign(session, { loading: null, player: null, controls: null, view: null, timeline: null,
-    recording: null, source: null, pages: [], spine: [], pageIndex: -1, frame: 0 });
+    recording: null, source: null, pages: [], spine: [], unavailablePages: new Set(), pageIndex: -1, frame: 0 });
   previous.loading?.abort();
   previous.recording?.abort();
   cancelAnimationFrame(previous.frame);

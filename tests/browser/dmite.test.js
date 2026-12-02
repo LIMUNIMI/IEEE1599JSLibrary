@@ -255,8 +255,10 @@ test('reads each private MP4 video into a canvas and follows the selected audio 
     });
     await page.goto(new URL(`${example}index.html`, harness.base).href);
     await page.locator('#assets').setInputFiles(directory);
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('.video-feed'))
-      .every((canvas) => canvas.dataset.timestamp !== undefined));
+    await page.waitForFunction(() => {
+      const feeds = Array.from(document.querySelectorAll('.video-feed'));
+      return feeds.length === 3 && feeds.every((canvas) => canvas.dataset.timestamp !== undefined);
+    });
     const feeds = page.locator('.video-feed');
     assert.equal(await feeds.count(), 3);
     assert.equal(await page.locator('audio, video').count(), 0);
@@ -364,10 +366,13 @@ test('preloaded angles switch by gain and slow videos never pause or continuousl
     await page.goto(new URL(`${example}index.html`, harness.base).href);
     await page.locator('#served').click();
     await page.waitForFunction(() => !document.querySelector('#play').disabled
-      && [...document.querySelectorAll('.video-feed')].every((canvas) => !canvas.hidden));
+      && [...document.querySelectorAll('.video-feed')].length === 3
+      && [...document.querySelectorAll('.video-feed')].every((canvas) => !canvas.hidden
+        && canvas.dataset.timestamp !== undefined));
     assert.deepEqual([...requestedAudio].sort(), [...paths].sort(), 'every angle is preloaded before playback');
     await page.locator('#position').fill('0.5');
     await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
+      .length === 3 && [...document.querySelectorAll('.video-feed')]
       .every((canvas) => Math.abs(Number(canvas.dataset.timestamp) - 0.6) < 0.01));
 
     const left = page.getByRole('group', { name: 'Left' });
@@ -410,6 +415,7 @@ test('preloaded angles switch by gain and slow videos never pause or continuousl
     await page.locator('#event').selectOption('b');
     await page.locator('#jump').click();
     await page.waitForFunction(() => [...document.querySelectorAll('.video-feed')]
+      .length === 3 && [...document.querySelectorAll('.video-feed')]
       .every((canvas, index) => Math.abs(Number(canvas.dataset.timestamp) - (index === 0 ? 1.1 : 0.9)) < 0.01));
     assert.equal(await page.evaluate(() => window.videoSeeks.length), before.seeks + 3,
       'explicit score navigation resynchronizes every video');

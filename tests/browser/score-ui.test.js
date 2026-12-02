@@ -7,7 +7,7 @@ let harness;
 before(async () => { harness = await startBrowserHarness(); });
 after(async () => { await harness.close(); });
 
-test('IIIF 2/3 full images preserve source-pixel score hit targets and metadata errors are visible', async () => {
+test('IIIF 2/3 requests use advertised sizes and preserve full-image score hit targets', async () => {
   const guide = await readFile(new URL('../../docs/score-ui.md', import.meta.url), 'utf8');
   const snippet = guide.match(/<graphic_instance_group\b[\s\S]+?<\/graphic_instance_group>/)?.[0];
   assert.ok(snippet, 'the guide includes a notational example');
@@ -19,9 +19,12 @@ test('IIIF 2/3 full images preserve source-pixel score hit targets and metadata 
       const id = `${harness.base}iiif/v${version}/score%2Fpage`;
       if (url.pathname.endsWith('/info.json')) return route.fulfill({
         json: { '@context': `http://iiif.io/api/image/${version}/context.json`,
-          [version === 3 ? 'id' : '@id']: id, width: 1000, height: 500,
-          profile: version === 3 ? 'level1' : ['http://iiif.io/api/image/2/level1.json'] }
+          [version === 3 ? 'id' : '@id']: id, width: 1000, height: 500, sizes: [{ width: 200, height: 100 }],
+          profile: version === 3 ? 'level0' : ['http://iiif.io/api/image/2/level0.json'] }
       });
+      if (url.href !== `${id}/full/${version === 3 ? '200,100' : '200,'}/0/default.jpg`) {
+        return route.fulfill({ status: 400 });
+      }
       return route.fulfill({ contentType: 'image/svg+xml',
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="white"/></svg>' });
     });
@@ -46,7 +49,7 @@ test('IIIF 2/3 full images preserve source-pixel score hit targets and metadata 
         return { box: container.querySelector('svg').getAttribute('viewBox'), url: container.querySelector('img').src };
       }, { base: harness.base, version, snippet });
       assert.equal(result.box, '0 0 1000 500');
-      assert.match(result.url, version === 3 ? /score%2Fpage\/full\/max\/0\/default.jpg$/ : /score%2Fpage\/full\/full\/0\/default.jpg$/);
+      assert.match(result.url, version === 3 ? /score%2Fpage\/full\/200,100\/0\/default\.jpg$/ : /score%2Fpage\/full\/200,\/0\/default\.jpg$/);
       const box = await page.locator('img').boundingBox();
       await page.mouse.click(box.x + 28, box.y + 50);
       assert.deepEqual(await page.evaluate(() => window.seeked), ['e1']);
@@ -59,6 +62,43 @@ test('IIIF 2/3 full images preserve source-pixel score hit targets and metadata 
       await view.ready.catch(() => {});
     }, harness.base);
     await page.getByRole('alert').getByText('Unsupported or invalid IIIF').waitFor();
+  } finally { await page.close(); }
+});
+
+test('a notational IIIF crop and rotation request is displayed as supplied with representation-pixel hit targets', async () => {
+  const page = await harness.browser.newPage();
+  const request = `${harness.base}iiif/score%2Fpage/100,50,400,200/160,/90/default.jpg?source=/info.json`;
+  const requested = [];
+  try {
+    await page.route('**/iiif/**', (route) => {
+      const url = route.request().url();
+      requested.push(url);
+      if (url !== request) return route.fulfill({ status: 400 });
+      return route.fulfill({ contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="160"><rect width="80" height="160" fill="white"/></svg>' });
+    });
+    await page.goto(harness.base);
+    const viewBox = await page.evaluate(async (url) => {
+      const { createScoreView } = await import('/src/ui/score-view.js');
+      const { createPlayerProjection, parseIEEE1599Document } = await import('/src/index.js');
+      const projection = createPlayerProjection(parseIEEE1599Document(`<ieee1599 version="1.0">
+        <general><description><main_title>Cropped score</main_title></description></general>
+        <logic><spine><event id="e1"/></spine></logic>
+        <notational><graphic_instance_group description="Cropped score"><graphic_instance position_in_group="1"
+          file_name="${url}" file_format="image_jpeg" encoding_format="image_jpeg" measurement_unit="pixels">
+          <graphic_event event_ref="e1" upper_left_x="10" upper_left_y="20" lower_right_x="30" lower_right_y="40"/>
+        </graphic_instance></graphic_instance_group></notational></ieee1599>`));
+      window.seeked = [];
+      const view = createScoreView({ container: document.body, page: projection.graphicInstances[0].pages[0],
+        onSeek: (ref) => window.seeked.push(ref) });
+      await view.ready;
+      return document.querySelector('svg').getAttribute('viewBox');
+    }, request);
+    assert.deepEqual(requested, [request]);
+    assert.equal(viewBox, '0 0 80 160');
+    const box = await page.locator('img').boundingBox();
+    await page.mouse.click(box.x + 20, box.y + 30);
+    assert.deepEqual(await page.evaluate(() => window.seeked), ['e1']);
   } finally { await page.close(); }
 });
 
