@@ -18,3 +18,19 @@ Record user-visible changes in [CHANGELOG.md](CHANGELOG.md). Check
 example assets to the [Pages publication](docs/publishing.md).
 Use pnpm for JavaScript dependencies and scripts, with the version pinned in
 `package.json`. If Python dependencies are introduced, use uv rather than pip.
+
+## Current-work handoff
+
+Read [HANDOFF.md](HANDOFF.md) at the start of a session and verify its branch,
+worktree, and validation status against the current checkout. Update it before
+ending a session whenever relevant open-work context changes. Keep enough
+context to resume on another machine without access to conversation history:
+current scope and status, relevant files, pending decisions or blockers,
+validation evidence and gaps, next steps, and necessary local setup.
+
+Keep the handoff concise and current: replace stale entries rather than
+appending session logs, and remove items when they are resolved or no longer
+relevant to open work. Link to guides, the decision log, and the changelog
+instead of duplicating durable requirements or completed history. When nothing
+is open, leave a short "No open work" note. Never include secrets or private
+assets. Maintaining the handoff does not authorize commits, pushes, or merges.
