@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Keep automatic score-page following active after mouse/touch note seeking.
+  Only keyboard-visible note focus holds the page for keyboard navigation.
+
+- Add independently selectable score comparison panes with shared event
+  highlighting and seeking. The library supports any number of panes; the
+  starter and embedded players offer one score by default and an optional
+  second beside it, with independent page navigation and zoom.
+
 - Respect IIIF server size limits and advertised sizes when opening score
   images from `info.json`. Preserve explicit crop and rotation requests without
   fetching a full-image fallback.

@@ -31,8 +31,9 @@ slider. The focusable score viewport supports Page Up/Page Down. Score
 rectangles use roving focus: Tab enters the event list, arrow keys move between
 events in document order, Home/End reach its ends, and Enter/Space seeks.
 Highlighting never transfers keyboard focus. Automatic page following is
-temporarily held while a score event has keyboard focus, so the focused
-target is not removed; manual navigation is independent from playback.
+temporarily held while a score event has keyboard-visible focus, so the focused
+target is not removed. Clicking a note with a pointer does not hold following;
+manual navigation is independent from playback.
 
 `createScoreView()` remains available for a single page. It now also exposes
 `ready`, `setZoom()` and `scrollToCurrent()`. Its cursor marks the left edge of
@@ -55,6 +56,51 @@ player's shadow DOM:
 
 Interaction tests cover keyboard access, focus, zoom, labels and alerts. This
 is not a complete WCAG conformance or screen-reader certification.
+
+## Comparing notations
+
+Each `graphic_instance_group` is an alternative notation, such as a full score,
+instrument part, or edition. Pages within a group are not separate notations.
+The [starter player](../examples/starter/index.html) and embedded player open
+one score by default. Select **Compare a second score** to add an independently
+selectable score beside it. Narrow windows stack the panes. Page navigation
+and zoom are independent; both panes highlight the same musical events, and
+clicking either score seeks the single shared recording. A missing event in
+one notation does not prevent the other from following.
+
+Applications needing more than two panes can use `createScoreWorkspace()`
+from the existing score-pager module. There is no fixed pane limit; image and
+DOM memory still depend on the material and browser.
+
+```js
+import { createScoreWorkspace } from 'ieee1599jslibrary/ui/score-pager.js';
+
+const scores = createScoreWorkspace({
+  container: document.querySelector('#scores'),
+  scores: projection.graphicInstances,
+  onSeek: (ref) => player.seek(timeline.resolve(ref).time),
+  onError: (error) => { errorOutput.textContent = error.message; }
+});
+const comparison = scores.addScore(1); // Index among nonempty groups.
+scores.addScore(0); // A third independently navigable pane.
+scores.highlight(timeline.eventsAt(player.currentTime), {
+  follow: player.state === 'playing'
+});
+scores.removeScore(comparison);
+// When closing the document:
+scores.dispose();
+```
+
+`addScore()` without an index cycles through nonempty groups. A document with
+one group can display that group in several panes for independent browsing.
+Notation selection preserves focus on the selector and follows the last
+highlighted event. Removing a focused pane moves focus to a surviving selector;
+hosts with a comparison toggle can return focus to that toggle before removal.
+Disposal removes all panes and cancels their pending image metadata requests.
+With `onError`, unavailable pages are reported and skipped during following;
+other panes and playback remain usable. A pager's `ready` still rejects for
+the failed page. `resolvePage(page)` optionally resolves local image URLs
+lazily, without fetching or uploading local files.
 
 ## IEEE 1599 images from an IIIF server
 
@@ -141,9 +187,9 @@ Registration is explicit and must happen once per custom-element name and
 registry; simply importing a module registers nothing and creates no context.
 The function returns a typed constructor for programmatic use.
 
-Try the [embedding example](../examples/embed/index.html). It loads the first
-graphic instance group, including IIIF pages, and offers indexed audio
-recordings. The score is usable without audio. XML is loaded leniently by
+Try the [embedding example](../examples/embed/index.html). It offers notation
+selection, including IIIF pages, an optional second score, and indexed audio
+recordings. Scores are usable without audio. XML is loaded leniently by
 default with visible validation findings; add the boolean `strict` attribute
 to require DTD-valid documents. No source XML or metadata is inserted as HTML.
 
@@ -163,5 +209,5 @@ component. Disconnecting aborts loading, disposes views and closes the owned
 audio context; reconnecting reloads `src`. Concurrent components are isolated.
 
 Style through inherited CSS variables or shadow parts `title`, `authors`,
-`controls`, `status`, `error` and `score`. The controls use native buttons,
+`controls`, `status`, `error`, `compare` and `score`. The controls use native buttons,
 selects and ranges. There are no external scripts, fonts or runtime packages.

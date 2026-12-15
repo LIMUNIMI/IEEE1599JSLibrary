@@ -17,7 +17,8 @@ const page = (position, ref) => `<graphic_instance position_in_group="${position
 const piece = `<ieee1599 version="1.0"><general><description><main_title>Starter test</main_title>
   <author type="composer">Anonymous</author></description></general>
   <logic><spine><event id="a"/><event id="b"/></spine></logic>
-  <notational><graphic_instance_group>${page(1, 'a')}${page(2, 'b')}</graphic_instance_group></notational>
+  <notational><graphic_instance_group description="Full score">${page(1, 'a')}${page(2, 'b')}</graphic_instance_group>
+    <graphic_instance_group description="Instrument part">${page(1, 'b')}${page(2, 'a')}</graphic_instance_group></notational>
   <audio>${track('first%20take.wav', 'audio_wav', 0.3, 0.7)}${track('second.wav', 'audio_wav', 0.9, 1.35)}
     ${track('film.mp4', 'video_quicktime', 0, 1)}</audio>
 </ieee1599>`;
@@ -72,7 +73,7 @@ test('starter follows the score, turns pages and keeps the score position across
     assert.equal(await tab.locator('#title').textContent(), 'Starter test');
     assert.equal(await tab.locator('#authors').textContent(), 'Anonymous (composer)');
     assert.deepEqual(await tab.getByLabel('Recording').locator('option').allTextContents(), ['first take.wav', 'second.wav']);
-    assert.equal(await tab.locator('#page').textContent(), 'Page 1 of 2');
+    assert.equal(await tab.locator('#score [role=status]').textContent(), 'Page 1 of 2');
     assert.equal(await tab.getByRole('button', { name: 'Previous page' }).isDisabled(), true);
 
     await tab.getByRole('button', { name: 'Next page' }).click();
@@ -80,13 +81,13 @@ test('starter follows the score, turns pages and keeps the score position across
     await tab.locator('#now').getByText('b at 0.70 s').waitFor();
     await tab.getByLabel('Recording').selectOption({ label: 'second.wav' });
     await tab.locator('#now').getByText('b at 1.35 s').waitFor();
-    assert.equal(await tab.locator('#page').textContent(), 'Page 2 of 2');
+    assert.equal(await tab.locator('#score [role=status]').textContent(), 'Page 2 of 2');
 
     await tab.getByRole('button', { name: 'Previous page' }).click();
     await tab.getByRole('button', { name: 'Seek to score event a' }).click();
     await tab.locator('#now').getByText('a at 0.90 s').waitFor();
     await tab.getByRole('button', { name: 'Play' }).click();
-    await tab.locator('#page').getByText('Page 2 of 2').waitFor();
+    await tab.locator('#score [role=status]').getByText('Page 2 of 2').waitFor();
     assert.equal(await tab.locator('audio, video').count(), 0);
     assert.equal(await tab.locator('#status').textContent(), '');
   } finally {
@@ -112,6 +113,36 @@ test('starter explains a missing recording and recovers with another one', async
   }
 });
 
+test('starter compares two independently selected scores on one recording', async () => {
+  const tab = await harness.browser.newPage();
+  tab.setDefaultTimeout(5000);
+  try {
+    await serveMaterials(tab);
+    await tab.goto(`${harness.base}examples/starter/index.html`);
+    await tab.locator('summary').click();
+    await tab.getByRole('button', { name: 'Open', exact: true }).click();
+    await tab.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    assert.equal(await tab.locator('#score img').count(), 1);
+    await tab.getByLabel('Compare a second score').check();
+    const first = tab.getByRole('region', { name: 'Score 1', exact: true });
+    const second = tab.getByRole('region', { name: 'Score 2', exact: true });
+    assert.equal(await second.getByLabel('Score 2 notation').inputValue(), '1');
+    const firstBox = await first.boundingBox();
+    const secondBox = await second.boundingBox();
+    assert.equal(firstBox.y, secondBox.y, 'comparison panes are side by side on desktop');
+    assert.ok(secondBox.x > firstBox.x);
+    await second.getByRole('button', { name: 'Seek to score event b' }).click();
+    await tab.locator('#now').getByText('b at 0.70 s').waitFor();
+    assert.equal(await tab.getByRole('button', { name: 'Play', exact: true }).count(), 1);
+    await tab.getByRole('button', { name: 'Play', exact: true }).click();
+    await first.getByRole('status').getByText('Page 2 of 2').waitFor();
+    assert.equal(await second.getByRole('status').textContent(), 'Page 1 of 2');
+    await tab.getByLabel('Compare a second score').uncheck();
+    assert.equal(await tab.locator('#score img').count(), 1);
+    assert.equal(await tab.getByLabel('Compare a second score').evaluate((input) => input === document.activeElement), true);
+  } finally { await tab.close(); }
+});
+
 test('starter keeps score following alive when an indexed local page is unavailable', async () => {
   const tab = await harness.browser.newPage();
   tab.setDefaultTimeout(5000);
@@ -124,7 +155,7 @@ test('starter keeps score following alive when an indexed local page is unavaila
     await tab.locator('#status').getByText('Could not load score image').waitFor();
     await tab.locator('#now').getByText(/^b at /).waitFor();
     assert.equal(await tab.locator('#score img').evaluate((image) => image.naturalWidth), 100);
-    assert.equal(await tab.locator('#page').textContent(), 'Page 1 of 2');
+    assert.equal(await tab.locator('#score [role=status]').textContent(), 'Page 1 of 2');
   } finally {
     await tab.close();
   }
@@ -164,6 +195,10 @@ test('starter opens a private nested folder, switches recordings and clears with
     await tab.getByRole('button', { name: 'Open selected XML' }).click();
     await tab.getByRole('button', { name: 'Play', exact: true }).waitFor();
     await tab.waitForFunction(() => document.querySelector('#score img')?.naturalWidth === 100);
+    await tab.getByLabel('Compare a second score').check();
+    await tab.waitForFunction(() => [...document.querySelectorAll('#score img')].length === 2
+      && [...document.querySelectorAll('#score img')].every((image) => image.naturalWidth === 100));
+    await tab.getByLabel('Compare a second score').uncheck();
     await tab.getByRole('button', { name: 'Next page' }).click();
     await tab.getByRole('button', { name: 'Seek to score event b' }).click();
     await tab.locator('#now').getByText('b at 0.70 s').waitFor();

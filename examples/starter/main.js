@@ -7,13 +7,12 @@
  */
 import { createBufferedAudioPlayer, createPlayerProjection, createTimeline,
   loadIEEE1599Document } from '../../src/index.js';
-import { createScoreView } from '../../src/ui/score-view.js';
+import { createScoreWorkspace } from '../../src/ui/score-pager.js';
 import { createTransportControls } from '../../src/ui/transport-controls.js';
 import { createAssetSource } from '../dmite/assets.js';
 
 /** @typedef {import('../../src/xml/parse.js').PlayerDocument} PlayerDocument */
 /** @typedef {PlayerDocument['audioTracks'][number]} Recording */
-/** @typedef {PlayerDocument['graphicInstances'][number]['pages'][number]} ScorePage */
 
 /** @param {string} selector @returns {any} */
 const element = (selector) => {
@@ -33,80 +32,19 @@ export function playableRecordings(piece) {
     && !/^video/i.test(track.format ?? '') && !/\.(mp4|mov|m4v|avi)$/i.test(track.url));
 }
 
-/**
- * Index of the first score page showing any of the given events, or `-1`.
- * @param {readonly ScorePage[]} pages
- * @param {readonly string[]} eventRefs
- * @param {ReadonlySet<number>} [unavailablePages]
- * @returns {number}
- */
-export function pageShowing(pages, eventRefs, unavailablePages = new Set()) {
-  const matching = pages.findIndex((page) => page.events.some((event) => eventRefs.includes(event.eventRef)));
-  if (matching < 0 || !unavailablePages.has(matching)) return matching;
-  for (let index = matching + 1; index < pages.length; index++) {
-    if (!unavailablePages.has(index)) return index;
-  }
-  for (let index = matching - 1; index >= 0; index--) {
-    if (!unavailablePages.has(index)) return index;
-  }
-  return -1;
-}
-
 /** Everything belonging to the document currently open. */
 const session = {
   /** @type {AbortController | null} */ loading: null,
   /** @type {AbortController | null} */ recording: null,
   /** @type {ReturnType<typeof createBufferedAudioPlayer> | null} */ player: null,
   /** @type {{dispose(): void} | null} */ controls: null,
-  /** @type {ReturnType<typeof createScoreView> | null} */ view: null,
+  /** @type {ReturnType<typeof createScoreWorkspace> | null} */ scores: null,
+  /** @type {HTMLElement | null} */ comparison: null,
   /** @type {ReturnType<typeof createTimeline> | null} */ timeline: null,
   /** @type {ReturnType<typeof createAssetSource> | null} */ source: null,
-  /** @type {ScorePage[]} */ pages: [],
   /** @type {string[]} */ spine: [],
-  /** @type {Set<number>} */ unavailablePages: new Set(),
-  pageIndex: -1,
   frame: 0
 };
-
-/**
- * Show one score page; clicking an event seeks the current recording.
- * @param {number} index Page index in `session.pages`.
- */
-function showPage(index) {
-  if (index < 0 || index >= session.pages.length) return;
-  if (session.unavailablePages.has(index)) return;
-  let page = session.pages[index];
-  try {
-    if (session.source) page = { ...page, url: session.source.imageURL(page.url) };
-  } catch (error) {
-    session.unavailablePages.add(index);
-    report(error);
-    return;
-  }
-  const view = createScoreView({
-    container: element('#score'),
-    page,
-    onSeek: (eventRef) => {
-      if (session.player && session.timeline) session.player.seek(session.timeline.resolve(eventRef).time);
-    }
-  });
-  session.view?.dispose();
-  session.pageIndex = index;
-  session.view = view;
-  view.ready.catch((error) => {
-    if (session.view !== view) return;
-    session.unavailablePages.add(index);
-    report(error);
-    const current = session.timeline?.eventsAt(session.player?.currentTime ?? 0) ?? [];
-    const fallback = pageShowing(session.pages, current, session.unavailablePages);
-    if (fallback >= 0 && fallback !== session.pageIndex) showPage(fallback);
-    refresh();
-  });
-  element('#page').textContent = `Page ${index + 1} of ${session.pages.length}`;
-  element('#previous').disabled = index === 0;
-  element('#next').disabled = index === session.pages.length - 1;
-  refresh();
-}
 
 /**
  * Highlight the events sounding now and turn the page when they are elsewhere.
@@ -118,9 +56,7 @@ function refresh() {
   const { player, timeline } = session;
   if (!player || !timeline) return;
   const current = timeline.eventsAt(player.currentTime);
-  const target = pageShowing(session.pages, current, session.unavailablePages);
-  if (target >= 0 && target !== session.pageIndex && player.state === 'playing') showPage(target);
-  session.view?.highlight(current);
+  session.scores?.highlight(current, { follow: player.state === 'playing' });
   element('#now').textContent = `${current.join(', ') || '—'} at ${player.currentTime.toFixed(2)} s`;
   if (player.state === 'playing') session.frame = requestAnimationFrame(refresh);
 }
@@ -166,20 +102,21 @@ async function useRecording(recording, signal) {
   player.addEventListener('positionchange', refresh);
   player.addEventListener('error', (event) => report(/** @type {CustomEvent} */ (event).detail.error));
   element('#status').textContent = '';
-  const page = pageShowing(session.pages, session.timeline.eventsAt(player.currentTime));
-  showPage(page >= 0 ? page : Math.max(session.pageIndex, 0));
+  session.scores?.highlight(session.timeline.eventsAt(player.currentTime));
+  refresh();
 }
 
 /** Release audio, listeners and the score view of the previous document. */
 async function close() {
   const previous = { ...session };
-  Object.assign(session, { loading: null, player: null, controls: null, view: null, timeline: null,
-    recording: null, source: null, pages: [], spine: [], unavailablePages: new Set(), pageIndex: -1, frame: 0 });
+  Object.assign(session, { loading: null, player: null, controls: null, scores: null, comparison: null, timeline: null,
+    recording: null, source: null, spine: [], frame: 0 });
+  element('#compare').checked = false;
   previous.loading?.abort();
   previous.recording?.abort();
   cancelAnimationFrame(previous.frame);
   previous.controls?.dispose();
-  previous.view?.dispose();
+  previous.scores?.dispose();
   previous.source?.dispose();
   await previous.player?.dispose();
 }
@@ -219,9 +156,9 @@ async function open(url, source) {
     element('#authors').textContent = piece.metadata.authors
       .map((author) => author.type ? `${author.name} (${author.type})` : author.name).join(', ');
     session.spine = piece.spine.map((event) => event.id);
-    session.pages = piece.graphicInstances[0]?.pages ?? [];
+    const scores = piece.graphicInstances.filter((group) => group.pages.length);
     const recordings = playableRecordings(piece);
-    if (!session.pages.length) throw new Error('The document has no usable score pages (pixel coordinates required).');
+    if (!scores.length) throw new Error('The document has no usable score pages (pixel coordinates required).');
     if (!recordings.length) throw new Error('The document has no indexed audio recording (audio layer, timing in seconds).');
     const select = element('#recording');
     select.replaceChildren(...recordings.map((recording, index) =>
@@ -229,6 +166,13 @@ async function open(url, source) {
     select.onchange = () => {
       useRecording(recordings[Number(select.value)], loading.signal).catch(report);
     };
+    session.scores = createScoreWorkspace({
+      container: element('#score'), scores, onError: report,
+      resolvePage: (page) => session.source ? { ...page, url: session.source.imageURL(page.url) } : page,
+      onSeek: (ref) => {
+        if (session.player && session.timeline) session.player.seek(session.timeline.resolve(ref).time);
+      }
+    });
     element('#player').hidden = false;
     await useRecording(recordings[0], loading.signal);
     element('#status').textContent = [
@@ -246,8 +190,16 @@ function report(error) {
   element('#status').textContent = error instanceof Error ? error.message : String(error);
 }
 
-element('#previous').addEventListener('click', () => showPage(session.pageIndex - 1));
-element('#next').addEventListener('click', () => showPage(session.pageIndex + 1));
+element('#compare').addEventListener('change', () => {
+  if (!session.scores) return;
+  if (element('#compare').checked) {
+    session.comparison = session.scores.addScore();
+  } else if (session.comparison) {
+    if (session.comparison.contains(document.activeElement)) element('#compare').focus();
+    session.scores.removeScore(session.comparison);
+    session.comparison = null;
+  }
+});
 element('#open').addEventListener('submit', (/** @type {SubmitEvent} */ event) => {
   event.preventDefault();
   open(new URL(element('#document').value, location.href).href);
@@ -292,7 +244,6 @@ element('#clear').addEventListener('click', () => {
     element('#title').textContent = document.title = 'IEEE 1599 starter player';
     element('#authors').textContent = '';
     element('#now').textContent = '';
-    element('#page').textContent = '';
     element('#recording').replaceChildren();
     element('#status').textContent = 'Materials cleared.';
   }).catch(report);

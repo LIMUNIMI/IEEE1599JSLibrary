@@ -10,6 +10,7 @@ By the end you will have a page that:
 
 - shows the title and authors of your piece;
 - displays the score pages and highlights what is sounding;
+- compares two notations side by side, with independent page and zoom controls;
 - lets listeners click a note in the score to jump there in the recording;
 - turns pages automatically during playback;
 - switches between recordings of the same piece while staying at the same
@@ -40,6 +41,14 @@ decodable by your browser, with page turning and recording selection. It does
 not play video or synthesize MIDI. The folder picker requires a browser with
 directory selection support; see [capabilities](capabilities.md) for media
 limitations. The remaining steps show how to run and customize your own copy.
+
+Select **Compare a second score** to open another pane. Each **notation**
+selector lists the nonempty `graphic_instance_group` entries in your XML,
+using their descriptions when supplied. Both scores follow the same recording,
+and clicking a note in either seeks that recording. They stack vertically on
+narrow screens. This works in folder mode too, without uploads or browser
+storage. Developers can add more panes through the
+[score workspace API](score-ui.md#comparing-notations).
 
 The project home page links to many documents. You only need a few of them:
 
@@ -207,10 +216,13 @@ each with a description above it:
 | `open()` | Loads the XML, shows title/authors, lists recordings. | Show more metadata, such as `piece.metadata.workTitle`. |
 | `playableRecordings()` | Chooses which `<track>` elements appear in the list. | Hide some recordings, or name them differently. |
 | `useRecording()` | Loads one recording and resumes at the same score event. | Start every recording from the beginning instead. |
-| `showPage()` | Displays one score page and connects clicks to the recording. | Show two pages side by side. |
 | `refresh()` | Highlights current events and turns pages while playing. | Show the bar number or the notes being played. |
 
-The page uses four library functions. Their full descriptions are in the
+Score selection, page navigation and zoom are delegated to
+`createScoreWorkspace()`. Use its `addScore()` and `removeScore()` methods to
+customize the number of visible panes.
+
+The page uses these library functions. Their full descriptions are in the
 [API reference](../api/index.html):
 
 1. `loadIEEE1599Document(url)` reads and validates the XML into a document
@@ -221,7 +233,7 @@ The page uses four library functions. Their full descriptions are in the
    sounding at 12.3 s?" (`eventsAt`) and "when does event `e12` start?"
    (`resolve`).
 4. `createBufferedAudioPlayer()` plays recordings with precise timing.
-   `createScoreView()` and `createTransportControls()` provide the score and
+   `createScoreWorkspace()` and `createTransportControls()` provide the scores and
    Play button.
 
 To display what is happening musically, use the document model. For example,

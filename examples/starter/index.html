@@ -17,6 +17,9 @@
     #controls { display: flex; gap: .25rem; }
     [role="alert"] { color: #a00000; }
     [hidden] { display: none !important; }
+    button, select, input { font: inherit; }
+    button, select, input[type="checkbox"] { min-height: 24px; }
+    :focus-visible { outline: 2px solid #4e5a67; outline-offset: 2px; }
   </style>
 </head>
 <body>
@@ -50,11 +53,7 @@
       <select id="recording"></select>
       <div id="controls"></div>
     </div>
-    <div class="toolbar">
-      <button id="previous" type="button">Previous page</button>
-      <output id="page" aria-label="Score page"></output>
-      <button id="next" type="button">Next page</button>
-    </div>
+    <label><input id="compare" type="checkbox"> Compare a second score</label>
     <div id="score"></div>
     <p>Now: <output id="now" aria-label="Current score event"></output></p>
   </section>

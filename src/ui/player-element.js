@@ -7,7 +7,7 @@ import { loadIEEE1599Document } from '../model/document.js';
 import { createPlayerProjection } from '../xml/parse.js';
 import { createTimeline } from '../core/timeline.js';
 import { createBufferedAudioPlayer } from '../media/buffered-audio.js';
-import { createScorePager } from './score-pager.js';
+import { createScoreWorkspace } from './score-pager.js';
 import { createTransportControls } from './transport-controls.js';
 
 /**
@@ -25,6 +25,8 @@ import { createTransportControls } from './transport-controls.js';
  * (normally a button gesture). The component owns its context and releases
  * resources on disconnect; reconnect reloads `src`. It does not import a
  * demuxer, autoplay, render video or synthesize the Performance layer.
+ * One notation pane is shown initially; a native checkbox opens a second with
+ * independent notation/page/zoom controls and shared event-based seeking.
  *
  * Events: `load` with `{document, projection}`, transport events
  * `statechange`/`positionchange`/`error` with the usual detail, all bubbling
@@ -50,14 +52,30 @@ export function defineIEEE1599Player({ name = 'ieee1599-player', registry = glob
         button, select, input { font: inherit; }
         button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid currentColor; }
         [part=controls] { margin-block: .5rem; }
+        [hidden] { display: none !important; }
       </style><h2 part="title"></h2><p part="authors"></p>
       <label>Recording <select aria-label="Recording"></select></label>
       <div part="controls"></div><p part="status" role="status"></p>
-      <p part="error" role="alert"></p><div part="score"></div>`;
+      <p part="error" role="alert"></p>
+      <label><input type="checkbox" part="compare"> Compare a second score</label>
+      <div part="score"></div>`;
       /** @type {ReturnType<typeof createBufferedAudioPlayer> | null} */
       this.audio = null;
-      /** @type {ReturnType<typeof createScorePager> | null} */
+      /** @type {ReturnType<typeof createScoreWorkspace> | null} */
       this.score = null;
+      /** @type {HTMLElement | null} */
+      this.comparison = null;
+      this.compare = /** @type {HTMLInputElement} */ (this.root.querySelector('[part=compare]'));
+      this.compare.disabled = true;
+      this.compare.addEventListener('change', () => {
+        if (!this.score) return;
+        if (this.compare.checked) this.comparison = this.score.addScore();
+        else if (this.comparison) {
+          if (this.comparison.contains(this.root.activeElement)) this.compare.focus();
+          this.score.removeScore(this.comparison);
+          this.comparison = null;
+        }
+      });
       /** @type {ReturnType<typeof createTransportControls> | null} */
       this.controls = null;
       /** @type {ReturnType<typeof createTimeline> | null} */
@@ -134,6 +152,9 @@ export function defineIEEE1599Player({ name = 'ieee1599-player', registry = glob
       this.controls = null;
       this.score?.dispose();
       this.score = null;
+      this.comparison = null;
+      this.compare.checked = false;
+      this.compare.disabled = true;
       this.piece = null;
       this.resumeRef = '';
       this.select.replaceChildren();
@@ -147,8 +168,8 @@ export function defineIEEE1599Player({ name = 'ieee1599-player', registry = glob
       });
       if (generation !== this.generation) return;
       const piece = createPlayerProjection(doc);
-      const pages = piece.graphicInstances[0]?.pages ?? [];
-      if (!pages.length) throw new Error('The document has no usable score pages (pixel coordinates required)');
+      const scores = piece.graphicInstances.filter((group) => group.pages.length);
+      if (!scores.length) throw new Error('The document has no usable score pages (pixel coordinates required)');
       this.piece = piece;
       this.findPart('title').textContent = piece.metadata.mainTitle ?? piece.metadata.workTitle ?? 'Untitled';
       this.findPart('authors').textContent = piece.metadata.authors.map((author) => author.name).join(', ');
@@ -160,13 +181,14 @@ export function defineIEEE1599Player({ name = 'ieee1599-player', registry = glob
         this.select.append(option);
       }
       this.select.disabled = tracks.length === 0;
-      this.score = createScorePager({
-        container: this.findPart('score'), pages,
+      this.score = createScoreWorkspace({
+        container: this.findPart('score'), scores, onError: (error) => this.report(error),
         onSeek: (ref) => {
           this.resumeRef = ref;
           if (this.timeline) this.seek(this.timeline.resolve(ref).time);
         }
       });
+      this.compare.disabled = false;
       if (tracks.length) this.controls = createTransportControls({ container: this.findPart('controls'), player: this });
       this.findPart('status').textContent = [
         !tracks.length ? 'Score only: no indexed audio recording in seconds' : '',
@@ -288,6 +310,9 @@ export function defineIEEE1599Player({ name = 'ieee1599-player', registry = glob
       this.controls = null;
       this.score?.dispose();
       this.score = null;
+      this.comparison = null;
+      this.compare.checked = false;
+      this.compare.disabled = true;
       this.piece = null;
       await this.releaseAudio();
     }

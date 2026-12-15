@@ -3,9 +3,62 @@
 ## Open work
 
 Review and test the playback reliability, DmITE refactor, documentation archive,
-and IIIF changes pushed on `review-reliability-iiif` at commit `827e99f`.
+IIIF, and multi-score changes on `review-reliability-iiif`.
 No pull request has been opened for this work. Do not commit, push, merge, or
 publish further changes without approval. Verify the checkout before continuing.
+
+## Open work: multiple notation panes
+
+In `src/ui/score-pager.js`, `createScoreWorkspace()` composes
+independently selected pagers with shared event highlighting and seeking, with
+no fixed pane limit. The starter and embedded players default to one pane and
+offer a second through **Compare a second score**. Notation, page, zoom and
+focus are pane-local. DmITE was not changed; its Pause investigation is set
+aside, not resolved. See [the score UI guide](docs/score-ui.md#comparing-notations)
+for the API and [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
+
+The reported page-turn hold after clicking notes was reproduced and fixed:
+following now protects only keyboard-visible note focus (`:focus-visible`),
+not pointer-focused notes. Regression cases failed before the fix and pass
+in installed Chrome on Windows and Edge, in both light DOM and shadow DOM.
+All seven score UI tests, lint, type checking and docs build pass for this fix.
+This does not change browser throttling of background or minimized tabs.
+
+Relevant files: `src/ui/{score-pager,player-element}.js`,
+`examples/starter/{index.html,main.js}`, and the corresponding browser tests.
+Review and manually try two editions/parts from a local folder, then repeat
+with served images/IIIF. No dependency or generated schema changes.
+
+Current validation: 74 Node tests/schema check, lint, type checking,
+declarations and docs build passed. A targeted browser run passed all 14
+then-current score/starter/embed tests. Later reruns hit two clock-sensitive
+starter failures: the native audio clock stopped advancing in both Edge and
+Chromium. A standalone AudioContext with an active oscillator also advanced
+only about 0.01 s over 0.7 s, without using library code. A Firefox rerun
+stalled and was stopped. Repeat clock-dependent playback checks with a working
+audio output; do not weaken the tests or change playback to mask this.
+The final targeted run passed 12 tests for comparison, three-pane library
+usage, focus/reflow, missing-score isolation, folder privacy, and embedding;
+it intentionally did not rerun the clock-dependent cases.
+
+## Open bug: DmITE first Pause
+
+Reported: after loading DmITE and pressing Play, Pause has no effect until
+the user changes instruments, restarts, or changes the active instrument.
+Affected browser: unconfirmed. The reporter's early testing suggested Chrome,
+but the failure has not been reproduced in any browser. No fix has been made.
+
+Not reproduced so far with the shared assets in Playwright Edge (headless and
+headed), Playwright Chrome, Firefox, or real Chrome over CDP with a fresh
+profile, including a forced-suspended `AudioContext`. In every run all
+`AudioBufferSourceNode`s stopped on Pause and the button returned to Play.
+Code review found no path that restarts audio after
+`SynchronizedMediaPlayer.pause()`, and the DmITE video views have no
+`isBuffering`, so they cannot hold the transport in `buffering`.
+
+Needed from the reporter: the exact symptom (label, audio, time), affected
+browsers and versions, how assets are loaded and served, click timing, and
+console output.
 
 ## Review pointers
 

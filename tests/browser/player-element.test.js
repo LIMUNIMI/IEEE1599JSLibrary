@@ -10,7 +10,11 @@ after(async () => { await harness.close(); });
 const piece = (title, file = 'take.wav') => `<ieee1599 version="1.0">
   <general><description><main_title>${title}</main_title></description></general>
   <logic><spine><event id="a"/><event id="b"/></spine></logic>
-  <notational><graphic_instance_group><graphic_instance position_in_group="1" file_name="page.svg">
+  <notational><graphic_instance_group description="Full score"><graphic_instance position_in_group="1" file_name="page.svg">
+    <graphic_event event_ref="a" upper_left_x="10" upper_left_y="10" lower_right_x="30" lower_right_y="40"/>
+    <graphic_event event_ref="b" upper_left_x="40" upper_left_y="10" lower_right_x="60" lower_right_y="40"/>
+  </graphic_instance></graphic_instance_group>
+  <graphic_instance_group description="Part"><graphic_instance position_in_group="1" file_name="page.svg">
     <graphic_event event_ref="a" upper_left_x="10" upper_left_y="10" lower_right_x="30" lower_right_y="40"/>
     <graphic_event event_ref="b" upper_left_x="40" upper_left_y="10" lower_right_x="60" lower_right_y="40"/>
   </graphic_instance></graphic_instance_group></notational>
@@ -102,5 +106,33 @@ test('the plain HTML embedding example registers and opens a document without a 
     await page.locator('ieee1599-player').getByRole('heading', { name: 'First' }).waitFor();
     assert.equal(await page.locator('ieee1599-player').evaluate((element) => element.audio), null);
     assert.equal(await page.locator('audio,video').count(), 0);
+  } finally { await page.close(); }
+});
+
+test('embedding compares scores without creating a second transport and resets panes on reload', async () => {
+  const page = await harness.browser.newPage();
+  try {
+    await setup(page);
+    const component = page.locator('ieee1599-player').first();
+    assert.equal(await component.locator('img').count(), 1);
+    await component.getByLabel('Compare a second score').check();
+    assert.equal(await component.locator('img').count(), 2);
+    const second = component.getByRole('region', { name: 'Score 2', exact: true });
+    assert.equal(await second.getByRole('combobox').inputValue(), '1');
+    await component.evaluate(async (element) => { await element.play(); element.pause(); });
+    await second.getByRole('button', { name: 'Seek to score event b' }).click();
+    assert.equal(await component.evaluate((element) => element.currentTime), 0.5);
+    assert.equal(await component.getByRole('button', { name: 'Play', exact: true }).count(), 1);
+    await second.getByRole('combobox').focus();
+    await component.getByLabel('Compare a second score').evaluate((input) => {
+      input.checked = false;
+      input.dispatchEvent(new Event('change'));
+    });
+    assert.equal(await component.evaluate((element) => element.shadowRoot.activeElement === element.shadowRoot.querySelector('[part=compare]')), true);
+    await component.getByLabel('Compare a second score').check();
+    await component.evaluate((element) => { element.src = '/materials/second.xml'; });
+    await component.getByRole('heading', { name: 'Second', exact: true }).waitFor();
+    assert.equal(await component.locator('img').count(), 1);
+    assert.equal(await component.getByLabel('Compare a second score').isChecked(), false);
   } finally { await page.close(); }
 });
